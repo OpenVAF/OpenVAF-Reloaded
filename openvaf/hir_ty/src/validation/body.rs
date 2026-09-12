@@ -304,12 +304,12 @@ impl BodyValidator<'_> {
 
                 return;
             }
-            Stmt::EventControl { ref event, body } => {
-                let call = match *event {
+            Stmt::EventControl { ref events, body } => {
+                let calls: Vec<_> = events.iter().filter_map(|event| match *event {
                     Event::Cross { call } => call,
                     _ => None,
-                };
-                // keep the analog initial context so that its body is still checked
+                }).collect();
+                // An event control is still illegal inside analog initial.
                 if self.ctx == BodyCtx::AnalogInitialBlock {
                     self.diagnostics.push(BodyValidationDiagnostic::IllegalEventControl {
                         stmt,
@@ -322,7 +322,7 @@ impl BodyValidator<'_> {
                 let old_event = replace(&mut self.in_event_control, true);
                 // The event expression is validated in the event context too: it may
                 // read natures (`@(cross(V(a)))`) but not use analog operators.
-                if let Some(call) = call {
+                for call in calls {
                     let old_call = replace(&mut self.event_call, Some(call));
                     self.validate_expr(call, stmt);
                     self.event_call = old_call;

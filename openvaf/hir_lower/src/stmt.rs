@@ -20,37 +20,42 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
             }
-            Stmt::EventControl { event: Event::Global { kind, phases }, body }
-                if !self.ctx.compact =>
-            {
-                self.lower_global_event(*kind, phases, body)
-            }
-            Stmt::EventControl { event, body } => {
-                // Track `@(initial_step)` so resets of retained (`@cross`) variables
-                // inside it are treated as initial values (read from the retained
-                // state) rather than per-evaluation resets. Other events lower their
-                // body directly; their effect is gated by guards in the body.
-                if matches!(event, hir::Event::Global { kind: hir::GlobalEvent::InitialStep, .. }) {
+            Stmt::EventControl { events, body } => {
+                // Preserve the established single-global-event lowering and its
+                // simulator flag/analysis filtering in full Verilog-A mode.
+                if !self.ctx.compact {
+                    if let [Event::Global { kind, phases }] = events.as_ref() {
+                        self.lower_global_event(*kind, phases, body);
+                        return;
+                    }
+                }
+                let initial_step = self.ctx.compact && !events.is_empty()
+                    && events.iter().all(|event| matches!(event,
+                        Event::Global { kind: GlobalEvent::InitialStep, .. }));
+                let conditions: Option<Vec<_>> = events.iter().map(|event| match event {
+                    Event::Named { event } => self.body.resolve_event(*event)
+                        .map(|event| self.ctx.use_place(PlaceKind::NamedEvent(event))),
+                    Event::Global { kind, phases } if !self.ctx.compact =>
+                        Some(self.global_event_condition(*kind, phases)),
+                    // Monitored events still have no scheduling condition. Keep
+                    // the existing behavior and its unscheduled_event warning.
+                    _ => None,
+                }).collect();
+                if initial_step {
                     let prev = self.ctx.in_initial_step;
                     self.ctx.in_initial_step = true;
                     self.lower_stmt(body);
                     self.ctx.in_initial_step = prev;
-                } else if let hir::Event::Named { event } = *event {
-                    // `@(ev)` runs its body only if `ev` was triggered earlier in
-                    // this evaluation of the analog block (VAMS-2023 5.10.4).
-                    match self.body.resolve_event(event) {
-                        Some(event) => {
-                            let cond = self.ctx.use_place(PlaceKind::NamedEvent(event));
-                            self.ctx.make_cond(cond, |ctx, branch| {
-                                if branch {
-                                    BodyLoweringCtx { body: self.body, path: self.path, ctx }
-                                        .lower_stmt(body)
-                                }
-                            });
-                        }
-                        // unresolved event; already diagnosed
-                        None => self.lower_stmt(body),
+                } else if let Some(conditions) = conditions.filter(|v| !v.is_empty()) {
+                    let mut cond = conditions[0];
+                    for &next in &conditions[1..] {
+                        cond = self.lower_select_with(cond, |_| TRUE, |_| next);
                     }
+                    self.ctx.make_cond(cond, |ctx, branch| {
+                        if branch {
+                            BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body)
+                        }
+                    });
                 } else {
                     self.lower_stmt(body);
                 }
@@ -162,6 +167,19 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
             });
         });
+    }
+
+    fn global_event_condition(&mut self, kind: GlobalEvent, phases: &[String]) -> Value {
+        let flag = self.ctx.use_param(match kind {
+            GlobalEvent::InitialStep => ParamKind::InitialStep,
+            GlobalEvent::FinalStep => ParamKind::FinalStep,
+        });
+        if phases.is_empty() {
+            return flag;
+        }
+        self.ctx.make_select(flag, |ctx, is_set| {
+            if is_set { Self::any_analysis(ctx, phases) } else { mir::FALSE }
+        })
     }
 
     /// `analysis(phases[0]) || analysis(phases[1]) || ...`
