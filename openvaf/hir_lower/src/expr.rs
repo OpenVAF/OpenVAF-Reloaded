@@ -1119,8 +1119,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let num = self.lower_laplace_array_arg(args[1]);
         let den = self.lower_laplace_array_arg(args[2]);
 
-        let num = if num_is_roots { self.laplace_roots_to_poly(&num) } else { num };
-        let den = if den_is_roots { self.laplace_roots_to_poly(&den) } else { den };
+        let num = if num_is_roots { self.laplace_roots_to_poly(&num) } else if num.is_empty() { vec![F_ONE] } else { num };
+        let den = if den_is_roots { self.laplace_roots_to_poly(&den) } else if den.is_empty() { vec![F_ONE] } else { den };
 
         self.laplace_state_space(input, &num, &den)
     }
@@ -1285,6 +1285,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// Read the coefficient values of an array-valued argument (an array variable's
     /// elements or an array literal's entries), lowest index first.
     fn array_coeffs(&mut self, arg: ExprId) -> Vec<Value> {
+        // A null argument (`laplace_nd(V(in), , den)`, VAMS-2023 4.5.11) has no
+        // expression at all. It means an empty coefficient vector; lowering it as an
+        // expression would reach `get_expr`'s `invalid HIR` panic.
+        if self.body.is_missing(arg) {
+            return Vec::new();
+        }
         // Laplace coefficients feed real-valued state-space arithmetic, but an
         // anonymous array literal of integer constants (the LRM's own examples use
         // `'{-1,0,1}`) lowers to integer values. Widen each coefficient to real so
