@@ -24,7 +24,7 @@ use crate::ctx::LoweringCtx;
 use crate::fmt::DisplayKind;
 use crate::{
     CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquationKind,
-    NoiseTable, ParamKind, PlaceKind, RetFlag,
+    NoiseTable, ParamKind, PlaceKind, RetFlag, TransitionSlot,
 };
 
 impl BodyLoweringCtx<'_, '_, '_> {
@@ -910,49 +910,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 // The absdelay result is V(z); eq_z's equation is handled by the simulator
                 z_val
             }
-            BuiltIn::transition => {
-                // `transition` accepts an integer or real first argument; the
-                // builtin signature types it as Real, so `lower_expr` already widens
-                // an integer/bool argument to Real for us (the operator returns Real).
-                let target = self.lower_expr(args[0]);
-                if self.ctx.no_equations {
-                    // No DAE context (AC/noise setup, op-vars): pass the target through.
-                    target
-                } else {
-                    // Continuous (slew-limited) realization. The ideal `transition` is a
-                    // piecewise-linear ramp from the old value to the new one over the
-                    // rise/fall time; emitting it as an instantaneous jump produces a
-                    // time discontinuity the transient integrator cannot step across
-                    // ("timestep too small"). We realize it as a first-order lag whose
-                    // time constant is the rise time when the target is increasing and
-                    // the fall time when decreasing — a continuous output the solver
-                    // integrates through, with the requested transition speed.
-                    //
-                    // `transition(expr, td, rise_time, fall_time, time_tol)`: the
-                    // delay and the (dynamic, VAMS-2023 Table 4-20) `time_tol` do not
-                    // affect this continuous realization and are ignored - `time_tol`
-                    // bounds how precisely a simulator places the time point of the
-                    // transition, which a lag has no notion of.
-                    let eps = self.ctx.fconst(1e-12);
-                    let rise = if args.len() > 2 { self.lower_expr(args[2]) } else { eps };
-                    let fall = if args.len() > 3 { self.lower_expr(args[3]) } else { rise };
-                    let (eq, x) =
-                        self.ctx.implicit_equation(ImplicitEquationKind::Idt(IdtKind::Basic));
-                    // tau = (target >= x) ? rise : fall, floored to eps to avoid /0.
-                    let rising = self.ctx.ins().fge(target, x);
-                    let tau = self.ctx.make_select(rising, |_s, b| if b { rise } else { fall });
-                    let tau_ok = self.ctx.ins().fge(tau, eps);
-                    let tau = self.ctx.make_select(tau_ok, |_s, b| if b { tau } else { eps });
-                    // dx/dt = (target - x)/tau  ->  react = x, resist = (x - target)/tau.
-                    let diff = self.ctx.ins().fsub(x, target);
-                    let resist = self.ctx.ins().fdiv(diff, tau);
-                    self.ctx.def_resist_residual(resist, eq);
-                    self.ctx.def_react_residual(x, eq);
-                    x
-                }
-            }
             BuiltIn::slew if !self.ctx.compact && args.len() > 1 => self.lower_slew(args),
-            BuiltIn::slew | BuiltIn::limit => self.lower_expr(args[0]),
+            BuiltIn::transition if !self.ctx.compact => self.lower_transition(args),
+            BuiltIn::slew | BuiltIn::transition | BuiltIn::limit => self.lower_expr(args[0]),
             BuiltIn::last_crossing if !self.ctx.compact => self.lower_last_crossing(args),
             // compact models have no crossings
             BuiltIn::last_crossing => self.ctx.fconst(-1.0),
@@ -1022,6 +982,44 @@ impl BodyLoweringCtx<'_, '_, '_> {
         );
         self.ctx.def_place(PlaceKind::SlewOutput(idx), x);
         x
+    }
+
+    /// Lowers `transition(x [, td [, tr [, tf [, time_tol]]]])`.
+    ///
+    /// The input of each call site is hidden state. Eval stores `$abstime + td`,
+    /// `tr`, `tf`, and `time_tol` for the simulator, which computes the output
+    /// waveform. If `dt > 0` the output is read from the slot written by the
+    /// simulator (its derivative with respect to `x` is zero). Otherwise the output
+    /// is `x`. `td`, `tr`, and `time_tol` default to 0, `tf` defaults to `tr`.
+    fn lower_transition(&mut self, args: &[ExprId]) -> Value {
+        let x = self.lower_expr(args[0]);
+        let mut arg = |i: usize| args.get(i).map(|&arg| self.lower_expr(arg));
+        let td = arg(1).unwrap_or(F_ZERO);
+        let tr = arg(2).unwrap_or(F_ZERO);
+        let tf = arg(3).unwrap_or(tr);
+        let time_tol = arg(4).unwrap_or(F_ZERO);
+
+        let idx = self.ctx.num_transitions;
+        self.ctx.num_transitions += 1;
+        let t = self.ctx.use_param(ParamKind::Abstime);
+        let begin = self.ctx.ins().fadd(t, td);
+        for (slot, val) in [
+            (TransitionSlot::Input, x),
+            (TransitionSlot::Begin, begin),
+            (TransitionSlot::Rise, tr),
+            (TransitionSlot::Fall, tf),
+            (TransitionSlot::TimeTol, time_tol),
+        ] {
+            self.ctx.def_place(PlaceKind::Transition(idx, slot), val);
+        }
+
+        let dt = self.ctx.use_param(ParamKind::TimeStep);
+        let advanced = self.ctx.ins().fgt(dt, F_ZERO);
+        self.lower_select_with(
+            advanced,
+            |ctx| ctx.ctx.use_param(ParamKind::TransitionOutput(idx)),
+            |_| x,
+        )
     }
 
     /// Lowers `last_crossing(x [, direction])`.
