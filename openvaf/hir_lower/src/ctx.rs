@@ -40,6 +40,8 @@ pub struct LoweringCtx<'a, 'c> {
     pub function_exit: Option<Block>,
     /// Function whose return place early `return` statements write into.
     pub function_return: Option<hir::Function>,
+    /// Number of `transition()` call sites with hidden state lowered so far
+    pub num_transitions: u32,
 }
 
 /// CFG targets for the innermost enclosing loop.
@@ -79,6 +81,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             loop_stack: Vec::new(),
             function_exit: None,
             function_return: None,
+            num_transitions: 0,
         }
     }
 
@@ -134,6 +137,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::BoundStep => INFINITY,
                 PlaceKind::AbsDelayTime(_) => F_ZERO,
                 PlaceKind::AbsDelayMax(_) => F_ZERO,
+                // transition() is never called conditionally
+                PlaceKind::Transition(..) => F_ZERO,
                 PlaceKind::HiddenStateInit(_) => unreachable!("{kind:?} is not a place"),
             };
             let entry = self.func.func.layout.entry_block().unwrap();
