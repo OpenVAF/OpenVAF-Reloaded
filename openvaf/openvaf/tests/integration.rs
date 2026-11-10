@@ -18,6 +18,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 mod laplace;
 mod load;
 mod mock_sim;
+mod random;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -93,14 +94,32 @@ fn compile_and_load_modules_with_opt(
     compact: bool,
     opt_lvl: LLVMCodeGenOptLevel,
 ) -> &'static [OsdiDescriptor] {
-    let openvaf_opts = openvaf::Opts {
+    let mut openvaf_opts = compile_opts(root_file, compact);
+    openvaf_opts.opt_lvl = opt_lvl;
+
+    let res = openvaf::compile(&openvaf_opts).unwrap();
+    let lib_file = match res {
+        CompilationTermination::Compiled { lib_file } => lib_file,
+        CompilationTermination::FatalDiagnostic => {
+            panic!("openvaf: compilation of {root_file} failed");
+        }
+    };
+    unsafe { load_osdi_lib(&lib_file).unwrap() }
+}
+
+fn compiles(root_file: &Utf8Path, compact: bool) -> bool {
+    matches!(openvaf::compile(&compile_opts(root_file, compact)).unwrap(), CompilationTermination::Compiled { .. })
+}
+
+fn compile_opts(root_file: &Utf8Path, compact: bool) -> openvaf::Opts {
+    openvaf::Opts {
         defines: Vec::new(),
         codegen_opts: Vec::new(),
         lints: Vec::new(),
         input: root_file.to_path_buf(),
         output: CompilationDestination::Path { lib_file: root_file.with_extension("osdi") },
         include: Vec::new(),
-        opt_lvl,
+        opt_lvl: LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
         target: Target::host_target().expect(
             "Failed to determine host target. This architecture may not be supported by OpenVAF. \
              Supported targets include: x86_64-unknown-linux, aarch64-unknown-linux, riscv64-unknown-linux, etc."
@@ -113,16 +132,7 @@ fn compile_and_load_modules_with_opt(
         dump_unopt_ir: false,
         compact,
         dump_hs: false,
-    };
-
-    let res = openvaf::compile(&openvaf_opts).unwrap();
-    let lib_file = match res {
-        CompilationTermination::Compiled { lib_file } => lib_file,
-        CompilationTermination::FatalDiagnostic => {
-            panic!("openvaf: compilation of {root_file} failed");
-        }
-    };
-    unsafe { load_osdi_lib(&lib_file).unwrap() }
+    }
 }
 
 // fn integration_test(dir: &str) -> Result {
@@ -1688,6 +1698,8 @@ harness! {
         Test::new("last_crossing", &last_crossing_test),
         Test::new("transition", &transition_test),
         Test::new("discontinuity", &discontinuity_test),
+        Test::new("random", &random::generators),
+        Test::new("random_errors", &random::errors),
         Test::new("bus_port_dac", &bus_port_dac_test),
         Test::new("hierarchy_bus_slices", &hierarchy_bus_slices_test),
         Test::new("hierarchy_variable_width_slices", &hierarchy_variable_width_slices_test),
