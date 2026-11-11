@@ -924,7 +924,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // use (`V(a,b) <+ ac_stim(...)`) fell through to `unreachable!()` and
             // crashed the compiler. Actual AC-analysis injection is not implemented yet.
             BuiltIn::ac_stim => F_ZERO,
-            BuiltIn::random | BuiltIn::arandom | BuiltIn::dist_uniform => {
+            BuiltIn::random | BuiltIn::arandom | BuiltIn::dist_uniform | BuiltIn::dist_normal => {
                 self.lower_random(builtin, signature, args)
             }
 
@@ -932,12 +932,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
-    /// Lowers `$random`/`$arandom`/`$dist_uniform`.
+    /// Lowers `$random`/`$arandom`/`$dist_uniform`/`$dist_normal`.
     ///
     /// - `$arandom(seed, type)` returns the mean of the distribution (0), the seed
     ///   is ignored.
-    /// - `$random(var)`, `$arandom(var)`, `$dist_uniform(var, start, end)`: the
-    ///   generator state is the variable.
+    /// - `$random(var)`, `$arandom(var)`, `$dist_uniform(var, start, end)`,
+    ///   `$dist_normal(var, mean, sd)`: the generator state is the variable.
     /// - In initializers `$arandom(constant)` is pure: it returns the first value
     ///   of the sequence of the seed.
     /// - `$random()`, `$arandom()`, `$arandom(constant)`: the generator state is
@@ -955,6 +955,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let ieee1364 = self.ctx.db.ieee1364_flag();
         let gen = match builtin {
             BuiltIn::dist_uniform => RandomGen::UniformInt,
+            BuiltIn::dist_normal => RandomGen::NormalInt,
             _ => RandomGen::Random,
         };
         let next_cb = CallBackKind::RandomNext { gen, ieee1364 };
