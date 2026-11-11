@@ -97,11 +97,15 @@ fn compile_and_load_modules_with_opt(
     let mut openvaf_opts = compile_opts(root_file, compact);
     openvaf_opts.opt_lvl = opt_lvl;
 
-    let res = openvaf::compile(&openvaf_opts).unwrap();
+    compile_and_load_modules_with(&openvaf_opts)
+}
+
+fn compile_and_load_modules_with(opts: &openvaf::Opts) -> &'static [OsdiDescriptor] {
+    let res = openvaf::compile(opts).unwrap();
     let lib_file = match res {
         CompilationTermination::Compiled { lib_file } => lib_file,
         CompilationTermination::FatalDiagnostic => {
-            panic!("openvaf: compilation of {root_file} failed");
+            panic!("openvaf: compilation of {} failed", opts.input);
         }
     };
     unsafe { load_osdi_lib(&lib_file).unwrap() }
@@ -132,6 +136,7 @@ fn compile_opts(root_file: &Utf8Path, compact: bool) -> openvaf::Opts {
         dump_unopt_ir: false,
         compact,
         dump_hs: false,
+        ieee1364: false,
     }
 }
 
@@ -1701,6 +1706,7 @@ harness! {
         Test::new("random", &random::generators),
         Test::new("random_errors", &random::errors),
         Test::new("random_zero_voltage", &random::zero_voltage),
+        Test::new("random_ieee1364", &random::ieee1364),
         Test::new("bus_port_dac", &bus_port_dac_test),
         Test::new("hierarchy_bus_slices", &hierarchy_bus_slices_test),
         Test::new("hierarchy_variable_width_slices", &hierarchy_variable_width_slices_test),
