@@ -15,6 +15,7 @@ use crate::load::{
 };
 use crate::mock_sim::{MockSimulation, ALPHA};
 
+mod jacobian_const;
 mod laplace;
 mod load;
 mod mock_sim;
@@ -1719,6 +1720,7 @@ harness! {
         Test::new("laplace_null_zeros", &test_laplace_null_zeros),
         Test::new("global_event_or", &test_global_event_or),
         Test::new("laplace_nd_nulls", &laplace::nd_nulls),
+        Test::new("jacobian_const", &jacobian_const::flags_test),
         Test::new("laplace_nd", &laplace::nd),
         Test::new("laplace_nd_array_vars", &laplace::nd_array_vars),
         Test::new("laplace_nd_int_coeffs", &laplace::nd_int_coeffs),
