@@ -1,0 +1,16 @@
+- id: openvaf-check
+  name: openvaf-r check
+  description: Check Verilog-A models for syntax, type and discipline errors. Downloads the openvaf-r release that matches rev, so rev must be a release tag. Files that are only pulled in with an include directive are not checked on their own.
+  entry: scripts/openvaf-check-fetch.sh
+  language: script
+  files: \.va$
+  require_serial: true
+  minimum_pre_commit_version: "2.9.2"
+
+- id: openvaf-check-system
+  name: openvaf-r check (system)
+  description: Same check as openvaf-check, using openvaf-r from PATH or OPENVAF_R.
+  entry: scripts/openvaf-check.sh
+  language: script
+  files: \.va$
+  minimum_pre_commit_version: "2.9.2"
