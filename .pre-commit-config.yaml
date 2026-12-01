@@ -1,0 +1,11 @@
+repos:
+  - repo: local
+    hooks:
+      - id: openvaf-check
+        name: openvaf-r check
+        entry: scripts/openvaf-check.sh
+        language: script
+        # Models pull most of their code from .include files, so any change re-checks every model.
+        files: \.(va|include)$
+        exclude: (^|/)test_data/
+        pass_filenames: false
