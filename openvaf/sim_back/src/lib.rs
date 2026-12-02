@@ -206,10 +206,24 @@ impl<'a> CompiledModule<'a> {
         cx.optimize(OptimiziationStage::Initial);
         debug_assert!(cx.func.validate());
 
+        // Capture user-visible current reads before topology/DAE construction adds
+        // the current unknowns needed solely for voltage-source KCL stamping.
+        let observed_currents: Vec<_> = cx
+            .intern
+            .params
+            .iter()
+            .filter_map(|(kind, &value)| match kind {
+                ParamKind::Current(current) if !cx.func.dfg.value_dead(value) => {
+                    BranchWrite::try_from(*current).ok().map(|branch| branch.nodes(db))
+                }
+                _ => None,
+            })
+            .collect();
         // Add extra stuff needed for evaluating the DAE system
         let topology = Topology::new(&mut cx);
         debug_assert!(cx.func.validate());
         let mut dae_system = DaeSystem::new(&mut cx, topology);
+        cx.scale_opvars();
 
         if dump_unopt_mir {
             println!("Partially optimized MIR (with DAE) of {}", module.module.name(db));
@@ -230,7 +244,7 @@ impl<'a> CompiledModule<'a> {
         cx.refresh_op_dependent_insts();
         let mut init = Initialization::new(&mut cx, gvn);
         // Build node collapse pairs
-        let node_collapse = NodeCollapse::new(&init, &dae_system, &cx);
+        let node_collapse = NodeCollapse::new(&init, &dae_system, &cx, &observed_currents);
         debug_assert!(cx.func.validate());
         debug_assert!(init.func.validate());
 
