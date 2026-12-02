@@ -144,6 +144,7 @@ fn opvars() {
                 OpVar {
                     unit: "m",
                     description: "hmm",
+                    multiply_by_mfactor: false,
                 },
             ),
             (
@@ -151,6 +152,7 @@ fn opvars() {
                 OpVar {
                     unit: "m",
                     description: "hmm",
+                    multiply_by_mfactor: false,
                 },
             ),
             (
@@ -158,6 +160,7 @@ fn opvars() {
                 OpVar {
                     unit: "m",
                     description: "",
+                    multiply_by_mfactor: false,
                 },
             ),
             (
@@ -165,6 +168,7 @@ fn opvars() {
                 OpVar {
                     unit: "",
                     description: "hmm",
+                    multiply_by_mfactor: false,
                 },
             ),
         ]

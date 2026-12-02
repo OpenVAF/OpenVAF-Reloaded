@@ -143,18 +143,21 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
                     return None;
                 }
             }
-            Opcode::Sin => Opcode::Asin,
-            Opcode::Cos => Opcode::Acos,
-            Opcode::Tan => Opcode::Atan,
-            Opcode::Asin => Opcode::Sin,
-            Opcode::Acos => Opcode::Cos,
-            Opcode::Atan => Opcode::Tan,
-            Opcode::Sinh => Opcode::Asinh,
-            Opcode::Cosh => Opcode::Acosh,
-            Opcode::Tanh => Opcode::Atanh,
-            Opcode::Asinh => Opcode::Sinh,
-            Opcode::Acosh => Opcode::Cosh,
-            Opcode::Atanh => Opcode::Tanh,
+            // These compositions require domain/range proofs. Inverse-after-forward
+            // folds into the principal range; the other direction can still produce
+            // NaN or overflow outside its domain. Constant arguments fold above.
+            Opcode::Sin
+            | Opcode::Cos
+            | Opcode::Tan
+            | Opcode::Asin
+            | Opcode::Acos
+            | Opcode::Atan
+            | Opcode::Sinh
+            | Opcode::Cosh
+            | Opcode::Tanh
+            | Opcode::Asinh
+            | Opcode::Acosh
+            | Opcode::Atanh => return None,
             _ => unreachable!(""),
         };
 

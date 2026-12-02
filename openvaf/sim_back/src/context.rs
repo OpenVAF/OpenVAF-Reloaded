@@ -1,8 +1,10 @@
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
-use hir::{CompilationDB, Variable};
+use hir::{CompilationDB, ParamSysFun, Variable};
 use hir_lower::{HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind, PlaceKind};
 use lasso::Rodeo;
+use mir::builder::InstBuilder;
+use mir::cursor::{Cursor, FuncCursor};
 use mir::{
     strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
     Value,
@@ -281,6 +283,28 @@ impl<'a> Context<'a> {
 
     pub fn compute_cfg(&mut self) {
         self.cfg.compute(&self.func);
+    }
+
+    /// Scale published real opvars, keeping the values used by model arithmetic
+    /// unchanged. Do this before initialization splits constant and runtime outputs.
+    pub fn scale_opvars(&mut self) {
+        let mut cursor = FuncCursor::new(&mut self.func).at_exit();
+        for (&var, info) in &self.module.op_vars {
+            if !info.multiply_by_mfactor {
+                continue;
+            }
+            let place = PlaceKind::Var(var);
+            let Some(value) = self.intern.outputs.get(&place).and_then(|v| v.expand()) else {
+                continue;
+            };
+            let mfactor =
+                self.intern.ensure_param(&mut cursor, ParamKind::ParamSysFun(ParamSysFun::mfactor));
+            let scaled = cursor.ins().fmul(value, mfactor);
+            let output = cursor.ins().optbarrier(scaled);
+            self.intern.outputs.insert(place, output.into());
+            self.output_values.ensure(cursor.func.dfg.num_values());
+            self.output_values.insert(output);
+        }
     }
 
     pub fn compute_domtree(&mut self, dom: bool, pdom: bool, postorder: bool) {

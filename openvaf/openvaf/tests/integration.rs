@@ -73,6 +73,27 @@ fn compile_and_load(root_file: &Utf8Path) -> &'static OsdiDescriptor {
 
 /// `compact` disables full Verilog-A (`-s`)
 fn compile_and_load_modules(root_file: &Utf8Path, compact: bool) -> &'static [OsdiDescriptor] {
+    compile_and_load_modules_with_opt(
+        root_file,
+        compact,
+        LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
+    )
+}
+
+fn compile_and_load_with_opt(
+    root_file: &Utf8Path,
+    opt_lvl: LLVMCodeGenOptLevel,
+) -> &'static OsdiDescriptor {
+    let libs = compile_and_load_modules_with_opt(root_file, true, opt_lvl);
+    assert_eq!(libs.len(), 1);
+    &libs[0]
+}
+
+fn compile_and_load_modules_with_opt(
+    root_file: &Utf8Path,
+    compact: bool,
+    opt_lvl: LLVMCodeGenOptLevel,
+) -> &'static [OsdiDescriptor] {
     let openvaf_opts = openvaf::Opts {
         defines: Vec::new(),
         codegen_opts: Vec::new(),
@@ -80,7 +101,7 @@ fn compile_and_load_modules(root_file: &Utf8Path, compact: bool) -> &'static [Os
         input: root_file.to_path_buf(),
         output: CompilationDestination::Path { lib_file: root_file.with_extension("osdi") },
         include: Vec::new(),
-        opt_lvl: LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
+        opt_lvl,
         target: Target::host_target().expect(
             "Failed to determine host target. This architecture may not be supported by OpenVAF. \
              Supported targets include: x86_64-unknown-linux, aarch64-unknown-linux, riscv64-unknown-linux, etc."
@@ -1000,6 +1021,158 @@ fn test_adc() -> Result<()> {
     Ok(())
 }
 
+// Issue #69: inverse-after-forward needs the principal range, even at -O0.
+fn issue_inverse_compositions() -> Result<()> {
+    const SRC: &str = r#"`include "disciplines.vams"
+module inverse_compositions(x, a, b, c, d);
+    inout x, a, b, c, d;
+    electrical x, a, b, c, d;
+    analog begin
+        V(a) <+ asin(sin(V(x) + 0.03));
+        V(b) <+ acos(cos(V(x) + 0.03));
+        V(c) <+ atan(tan(V(x) + 0.03));
+        V(d) <+ acosh(cosh(V(x) + 0.03));
+    end
+endmodule
+"#;
+    for (opt_lvl, label) in [
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, "o0"),
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive, "o3"),
+    ] {
+        let root: Utf8PathBuf = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_issue_inverse_compositions_{label}.va"));
+        std::fs::write(&root, SRC)?;
+        let desc = compile_and_load_with_opt(&root, opt_lvl);
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        for input in [-7.0_f64, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 7.0] {
+            sim.next_iter();
+            sim.set_voltage("x", input);
+            instance.eval(&model, &mut sim, EvalFlags::empty());
+            instance.load_dae(&model, &mut sim);
+            let u = input + 0.03;
+            let expected = [u.sin().asin(), u.cos().acos(), u.tan().atan(), u.cosh().acosh()];
+            for (row, want) in
+                ["flow(a)", "flow(b)", "flow(c)", "flow(d)"].into_iter().zip(expected)
+            {
+                let actual = sim.read_residual(row).0;
+                let derivative = match row {
+                    "flow(a)" => u.cos().signum(),
+                    "flow(b)" => u.sin().signum(),
+                    "flow(c)" => 1.0,
+                    "flow(d)" => u.signum(),
+                    _ => unreachable!(),
+                };
+                let jacobian = sim.read_jacobian(row, "x").0;
+                assert!(
+                    (jacobian - derivative).abs() < 1e-10,
+                    "Jacobian {row}, x={input}: {jacobian} != {derivative}"
+                );
+                assert!((actual - want).abs() < 1e-10, "{row}, x={input}: {actual} != {want}");
+            }
+        }
+    }
+    Ok(())
+}
+
+// Issue #72: scale the published value without changing the model's arithmetic.
+fn issue_opvar_multiplicity() -> Result<()> {
+    const SRC: &str = r#"`include "disciplines.vams"
+module opvar_multiplicity(p, n);
+    inout p, n;
+    electrical p, n;
+    (* desc="annotated", multiplicity="multiply" *) real annotated_g;
+    (* desc="raw" *) real raw_g;
+    (* desc="explicit" *) real explicit_g;
+    (* desc="derived" *) real derived_g;
+    (* desc="constant", multiplicity="multiply" *) real constant_g;
+    analog begin
+        annotated_g = 0.001*V(p,n);
+        raw_g = 0.001*V(p,n);
+        explicit_g = 0.001*$mfactor;
+        derived_g = 2*annotated_g;
+        constant_g = 0.001;
+        I(p,n) <+ annotated_g;
+    end
+endmodule
+"#;
+    let root: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_issue_opvar_multiplicity.va");
+    std::fs::write(&root, SRC)?;
+    let desc = compile_and_load(&root);
+    for m in [0.5_f64, 1.0, 2.0, 4.0] {
+        let model = desc.new_model();
+        model.set_real_param(0, m);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("p", 1.0);
+        instance.eval(&model, &mut sim, EvalFlags::CALC_OP);
+        instance.load_dae(&model, &mut sim);
+        assert!((sim.read_residual("p").0 - 0.001 * m).abs() < 1e-12);
+        for (i, want) in [0.001 * m, 0.001, 0.001 * m, 0.002, 0.001 * m].into_iter().enumerate() {
+            let ptr = desc.access(instance.data, model.data, desc.num_params + i as u32, 0);
+            let actual = unsafe { *ptr.cast::<f64>() };
+            assert!((actual - want).abs() < 1e-12, "opvar {i}, m={m}: {actual} != {want}");
+        }
+    }
+    Ok(())
+}
+
+// Issue #70: the zero-volt sensor current is observable at a different branch.
+fn issue_observed_current_collapse() -> Result<()> {
+    const SRC: &str = r#"`include "disciplines.vams"
+module observed_current(ip, inn, op, on);
+    inout ip, inn, op, on;
+    electrical ip, inn, op, on, mid;
+    branch(ip, mid) bin;
+    analog begin
+        V(bin) <+ 0;
+        I(mid, inn) <+ V(mid, inn)/1000;
+        I(op, on) <+ 2*I(bin);
+        I(op, on) <+ V(op, on)/1000;
+    end
+endmodule
+"#;
+    for (opt_lvl, label) in [
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, "o0"),
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive, "o3"),
+    ] {
+        let root: Utf8PathBuf = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_issue_observed_current_{label}.va"));
+        std::fs::write(&root, SRC)?;
+        let desc = compile_and_load_with_opt(&root, opt_lvl);
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        assert!(
+            sim.nodes.contains("flow(bin)"),
+            "observed sensor current was collapsed: {:?}",
+            sim.nodes
+        );
+        assert!(sim.nodes.contains("mid"), "sensor constraint must retain its internal node");
+        sim.set_voltage("ip", 1.0);
+        sim.set_voltage("mid", 1.0);
+        sim.set_voltage("flow(bin)", 0.001);
+        sim.set_voltage("op", -2.0);
+        instance.eval(&model, &mut sim, EvalFlags::empty());
+        instance.load_dae(&model, &mut sim);
+        for node in ["mid", "flow(bin)", "op"] {
+            assert!(
+                sim.read_residual(node).0.abs() < 1e-12,
+                "KCL/constraint at {node}: {:?}",
+                sim.read_residual(node)
+            );
+        }
+        assert!((sim.read_residual("ip").0 - 0.001).abs() < 1e-12);
+        assert!((sim.read_jacobian("op", "flow(bin)").0 - 2.0).abs() < 1e-12);
+    }
+    Ok(())
+}
+
 harness! {
     // TODO: run this in CI, somehow this test is flakey tough regarding the linker invocation (and really slow)
     Test::from_dir("integration", &integration_test, &ignore_dev_tests, &project_root().join("integration_tests")),
@@ -1010,6 +1183,9 @@ harness! {
     // VACASK simplified SPICE models
     Test::from_dir_filtered("vacask_spice_sn", &vacask_spice_sn_test, &is_va_file, &ignore_dev_tests, &vacask_devices().join("spice/sn")),
     [
+        Test::new("issue_observed_current_collapse", &issue_observed_current_collapse),
+        Test::new("issue_inverse_compositions", &issue_inverse_compositions),
+        Test::new("issue_opvar_multiplicity", &issue_opvar_multiplicity),
         Test::new("arrays", &test_arrays),
         Test::new("cross_latch", &test_cross_latch),
         Test::new("laplace_nd_int", &test_laplace_nd_int),
