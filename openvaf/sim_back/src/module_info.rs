@@ -114,7 +114,14 @@ impl ModuleInfo {
                             lit
                         })
                         .unwrap_or_default();
-                    op_vars.insert(var, OpVar { unit: units, description: desc });
+                    let multiply_by_mfactor = var.ty(db) == hir::Type::Real
+                        && var
+                            .get_attr(db, &ast, "multiplicity")
+                            .and_then(|attr| attr.val())
+                            .and_then(|expr| expr.as_str_literal())
+                            .is_some_and(|value| value == "multiply");
+                    op_vars
+                        .insert(var, OpVar { unit: units, description: desc, multiply_by_mfactor });
                 }
 
                 ScopeDef::Parameter(param) => {
@@ -264,4 +271,5 @@ pub struct ParamInfo {
 pub struct OpVar {
     pub unit: String,
     pub description: String,
+    pub multiply_by_mfactor: bool,
 }

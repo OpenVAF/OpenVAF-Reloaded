@@ -1,5 +1,5 @@
 use bitset::HybridBitSet;
-use hir::BranchWrite;
+use hir::{BranchWrite, Node};
 use hir_lower::{CallBackKind, PlaceKind};
 use stdx::{impl_debug_display, impl_idx_from};
 use typed_index_collections::TiVec;
@@ -26,6 +26,7 @@ impl NodeCollapse {
         init: &Initialization,
         dae_system: &DaeSystem,
         ctx: &Context,
+        observed_currents: &[(Node, Option<Node>)],
     ) -> NodeCollapse {
         let mut pairs = TiSet::with_capacity(32);
         for (&kind, _) in &init.intern.outputs {
@@ -36,6 +37,13 @@ impl NodeCollapse {
         }
         for kind in init.intern.callbacks.iter() {
             if let CallBackKind::CollapseHint(hi, lo) = *kind {
+                // Removing this zero-volt sensor would also remove the current
+                // unknown that another contribution or output still reads.
+                if observed_currents.contains(&(hi, lo))
+                    || lo.is_some_and(|lo| observed_currents.contains(&(lo, Some(hi))))
+                {
+                    continue;
+                }
                 let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi));
                 let lo =
                     lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
@@ -71,7 +79,8 @@ impl NodeCollapse {
     /// indicates that a collapse hint was provided, `f` is called
     /// for each pair of nodes that should be collapsed together
     pub fn hint(&self, hi: SimUnknown, lo: Option<SimUnknown>, mut f: impl FnMut(CollapsePair)) {
-        let pair = self.pairs.unwrap_index(&(hi, lo));
+        // Hints for an observed-current branch are intentionally excluded.
+        let Some(pair) = self.pairs.index(&(hi, lo)) else { return };
         f(pair);
         for extra_pair in self.extra_pairs[pair].iter() {
             f(extra_pair)
