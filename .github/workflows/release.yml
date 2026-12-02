@@ -207,10 +207,15 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Write checksums
+        run: cd artifacts && sha256sum -- * > ../SHA256SUMS
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           name: OpenVAF Reloaded ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           generate_release_notes: true
-          files: artifacts/*
+          files: |
+            artifacts/*
+            SHA256SUMS
