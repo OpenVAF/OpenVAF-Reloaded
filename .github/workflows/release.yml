@@ -190,6 +190,10 @@ jobs:
               install_name_tool -change "$dep" "$prefix/$base" "$obj" || true
             done
           done
+          for obj in "dist/$PKG/lib/"*.dylib "dist/$PKG/bin/openvaf-r"; do
+            [ -f "$obj" ] || continue
+            codesign --force --sign - "$obj"
+          done
           otool -L "dist/$PKG/bin/openvaf-r"
           tar -C dist -czf "$PKG.tar.gz" "$PKG"
 
