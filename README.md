@@ -78,6 +78,24 @@ openvaf-reloaded-<version>-<platform>
 
 The version name is generated with `git --describe`. The OpenVAF-reloaded that produces models with the OSDI API 0.3 is version `osdi_0.3`. Newer versions `osdi_0.4` and `osdi_0.5` produce models with OSDI API 0.4 and 0.5, respectively. 
 
+# Checking Verilog-A files with pre-commit
+
+Repositories with Verilog-A models can check them with a [pre-commit](https://pre-commit.com) or [prek](https://github.com/j178/prek) hook. The hook runs `openvaf-r --dry-run`, which reports syntax, type and discipline errors and lints without generating any code. It takes a fraction of a second per file.
+
+```yaml
+repos:
+  - repo: https://github.com/OpenVAF/OpenVAF-Reloaded
+    rev: <release tag>
+    hooks:
+      - id: openvaf-check
+```
+
+Set `rev` to a release tag that includes the hook. On the first run `openvaf-check` downloads the release archive for that tag from GitHub, checks it against the `SHA256SUMS` file of the release and caches it. This works on Linux x86_64 and on macOS, and needs `curl` and `tar`. On Linux the release needs the LLVM runtime library it was built with, for example the `libllvm18` package on Debian and Ubuntu.
+
+On other platforms, or to check with your own build, use the `openvaf-check-system` hook. It runs the `openvaf-r` named in the `OPENVAF_R` environment variable, found in a cargo `target` directory or found on `PATH`. 
+
+Options for `openvaf-r` go in `args`. For example `args: [-E, warnings]` turns warnings into errors. Files that are only pulled in with an include directive are not checked on their own. To check the models when an include file changes, set `files: \.(va|include)$` and `pass_filenames: false`. The hook then checks every tracked `.va` file outside `test_data` directories.
+
 # Building OpenVAF-reloaded
 
 ## LLVM Version Support
