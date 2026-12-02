@@ -22,7 +22,23 @@ jobs:
       # Target project path on code.europa.eu, e.g. my-group/my-subgroup/my-project
       TARGET_REPO_RAW: ${{ secrets.CODE_EUROPA_REPO }}
     steps:
+      - name: Check mirror configuration
+        id: mirror_config
+        env:
+          TARGET_TOKEN: ${{ secrets.CODE_EUROPA_TOKEN }}
+        run: |
+          if [ -z "$TARGET_REPO_RAW" ] && [ -z "$TARGET_TOKEN" ]; then
+            echo "::notice::Mirroring is disabled: CODE_EUROPA_REPO and CODE_EUROPA_TOKEN are not configured"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$TARGET_REPO_RAW" ] || [ -z "$TARGET_TOKEN" ]; then
+            echo "::error::Configure both CODE_EUROPA_REPO and CODE_EUROPA_TOKEN to enable mirroring"
+            exit 1
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Clone GitHub repository (all branches and tags)
+        if: steps.mirror_config.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -31,6 +47,7 @@ jobs:
             repo.git
 
       - name: Diagnose code.europa.eu access
+        if: steps.mirror_config.outputs.enabled == 'true'
         env:
           TARGET_TOKEN: ${{ secrets.CODE_EUROPA_TOKEN }}
         run: |
@@ -71,6 +88,7 @@ jobs:
             | jq '.[] | {name, allow_force_push, push_access_levels: [.push_access_levels[].access_level_description]}' 2>/dev/null || true
 
       - name: Push all branches and tags to code.europa.eu
+        if: steps.mirror_config.outputs.enabled == 'true'
         working-directory: repo.git
         env:
           TARGET_TOKEN: ${{ secrets.CODE_EUROPA_TOKEN }}
