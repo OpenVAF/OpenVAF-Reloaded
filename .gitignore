@@ -38,3 +38,6 @@ markus_notes
 **.swp
 **.swo
 .llvm-version
+
+# openvaf-r downloaded by scripts/openvaf-check-fetch.sh
+/.openvaf-r/
