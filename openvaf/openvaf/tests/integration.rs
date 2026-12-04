@@ -332,6 +332,31 @@ fn test_noise() -> Result<()> {
     Ok(())
 }
 
+/// Nested calls to the same function must preserve each evaluated input.
+fn test_nested_function() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let desc = test_descriptor(&openvaf_test_data("osdi").join("nested_function.va"))?;
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+
+    for voltage in [1.0, 0.0, -2.0] {
+        sim.next_iter();
+        sim.set_voltage("p", voltage);
+        instance.eval(&model, &mut sim, EvalFlags::empty());
+        instance.load_dae(&model, &mut sim);
+
+        let current = 2.0 * voltage + 5.0;
+        float_cmp::assert_approx_eq!(f64, sim.read_residual("p").0, current, epsilon = 1e-9);
+        float_cmp::assert_approx_eq!(f64, sim.read_jacobian("p", "p").0, 2.0, epsilon = 1e-9);
+    }
+    Ok(())
+}
+
 // Enhancement-2: indirect branch assignment `V(out) : V(pin,nin) == 0` (ideal op-amp).
 // The implicit equation must be `V(pin,nin) = 0`, independent of V(out), and V(out) must
 // follow the implicit unknown through the voltage branch.
@@ -1196,6 +1221,7 @@ harness! {
         Test::new("indirect_opamp_fork", &test_indirect_opamp),
         Test::new("$limit", &test_limit),
         Test::new("noise", &test_noise),
+        Test::new("nested_function", &test_nested_function),
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),
