@@ -226,6 +226,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
             args.next();
             args.next();
         }
+        // Nested calls may use the same argument places, so evaluate all inputs first.
+        let mut arg_inits = Vec::new();
         for (arg, expr) in args.clone() {
             let init = if arg.is_input(self.ctx.db) {
                 self.lower_expr(*expr)
@@ -239,6 +241,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
             };
 
+            arg_inits.push((arg, init));
+        }
+
+        for (arg, init) in arg_inits {
             self.ctx.def_place(PlaceKind::FunctionArg(arg), init);
         }
 
