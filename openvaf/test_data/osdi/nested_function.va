@@ -1,0 +1,16 @@
+`include "disciplines.vams"
+
+module nested_function(p);
+    inout p;
+    electrical p;
+
+    analog function real add;
+        input a, b;
+        real a, b;
+        begin
+            add = a + b;
+        end
+    endfunction
+
+    analog I(p) <+ add(add(V(p), 2.0), add(V(p), 3.0));
+endmodule
