@@ -30,10 +30,18 @@ impl Body {
 
     /// Kinds of all global events (`@(initial_step)`, `@(final_step)`) in this body
     pub fn global_events(&self) -> impl Iterator<Item = GlobalEvent> + '_ {
-        self.body.stmts.iter().filter_map(|stmt| match stmt {
-            hir_def::Stmt::EventControl { event: Event::Global { kind, .. }, .. } => Some(*kind),
-            _ => None,
-        })
+        self.body
+            .stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                hir_def::Stmt::EventControl { events, .. } => Some(&**events),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|event| match event {
+                Event::Global { kind, .. } => Some(*kind),
+                _ => None,
+            })
     }
 }
 

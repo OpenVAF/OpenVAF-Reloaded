@@ -305,10 +305,13 @@ impl BodyValidator<'_> {
                 return;
             }
             Stmt::EventControl { ref events, body } => {
-                let calls: Vec<_> = events.iter().filter_map(|event| match *event {
-                    Event::Cross { call } => call,
-                    _ => None,
-                }).collect();
+                let calls: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match *event {
+                        Event::Cross { call } => call,
+                        _ => None,
+                    })
+                    .collect();
                 // An event control is still illegal inside analog initial.
                 if self.ctx == BodyCtx::AnalogInitialBlock {
                     self.diagnostics.push(BodyValidationDiagnostic::IllegalEventControl {

@@ -24,23 +24,31 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 // Preserve the established single-global-event lowering and its
                 // simulator flag/analysis filtering in full Verilog-A mode.
                 if !self.ctx.compact {
-                    if let [Event::Global { kind, phases }] = events.as_ref() {
+                    if let [Event::Global { kind, phases }] = events {
                         self.lower_global_event(*kind, phases, body);
                         return;
                     }
                 }
-                let initial_step = self.ctx.compact && !events.is_empty()
-                    && events.iter().all(|event| matches!(event,
-                        Event::Global { kind: GlobalEvent::InitialStep, .. }));
-                let conditions: Option<Vec<_>> = events.iter().map(|event| match event {
-                    Event::Named { event } => self.body.resolve_event(*event)
-                        .map(|event| self.ctx.use_place(PlaceKind::NamedEvent(event))),
-                    Event::Global { kind, phases } if !self.ctx.compact =>
-                        Some(self.global_event_condition(*kind, phases)),
-                    // Monitored events still have no scheduling condition. Keep
-                    // the existing behavior and its unscheduled_event warning.
-                    _ => None,
-                }).collect();
+                let initial_step = self.ctx.compact
+                    && !events.is_empty()
+                    && events.iter().all(|event| {
+                        matches!(event, Event::Global { kind: GlobalEvent::InitialStep, .. })
+                    });
+                let conditions: Option<Vec<_>> = events
+                    .iter()
+                    .map(|event| match event {
+                        Event::Named { event } => self
+                            .body
+                            .resolve_event(*event)
+                            .map(|event| self.ctx.use_place(PlaceKind::NamedEvent(event))),
+                        Event::Global { kind, phases } if !self.ctx.compact => {
+                            Some(self.global_event_condition(*kind, phases))
+                        }
+                        // Monitored events still have no scheduling condition. Keep
+                        // the existing behavior and its unscheduled_event warning.
+                        _ => None,
+                    })
+                    .collect();
                 if initial_step {
                     let prev = self.ctx.in_initial_step;
                     self.ctx.in_initial_step = true;
@@ -53,7 +61,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     }
                     self.ctx.make_cond(cond, |ctx, branch| {
                         if branch {
-                            BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body)
+                            BodyLoweringCtx { body: self.body, path: self.path, ctx }
+                                .lower_stmt(body)
                         }
                     });
                 } else {
@@ -178,7 +187,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
             return flag;
         }
         self.ctx.make_select(flag, |ctx, is_set| {
-            if is_set { Self::any_analysis(ctx, phases) } else { mir::FALSE }
+            if is_set {
+                Self::any_analysis(ctx, phases)
+            } else {
+                mir::FALSE
+            }
         })
     }
 
