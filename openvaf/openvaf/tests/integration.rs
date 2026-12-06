@@ -1299,7 +1299,8 @@ endmodule
             instance.eval(&model, &mut sim, flags);
             instance.load_dae(&model, &mut sim);
             assert!((sim.read_jacobian("a", "a").0 - x).abs() < 1e-12);
-            let triggered = fire && flags.contains(EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN);
+            let triggered =
+                fire && flags.contains(EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN);
             let want_y = if triggered { 3.0 } else { y };
             assert!((sim.read_jacobian("b", "b").0 - want_y).abs() < 1e-12);
         }
