@@ -409,8 +409,8 @@ fn validate_branch_decl(decl: ast::BranchDecl, errors: &mut Vec<SyntaxError>) {
                         expr.as_path().is_some() || matches!(expr, ast::Expr::BitSelectExpr(_))
                     })
                 };
-                let illegal_nodes: Vec<_> = args.iter()
-                    .filter(|arg| !is_valid_endpoint(arg)).map(arg_range).collect();
+                let illegal_nodes: Vec<_> =
+                    args.iter().filter(|arg| !is_valid_endpoint(arg)).map(arg_range).collect();
                 if !illegal_nodes.is_empty() {
                     errors.push(SyntaxError::IllegalBranchNodeExpr { single: false, illegal_nodes })
                 }

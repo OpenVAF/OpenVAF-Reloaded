@@ -1259,6 +1259,54 @@ endmodule
 /// The null has no expression behind it, so this also guards that it never reaches
 /// the expression lowering, which panics on a missing expression. See
 /// `laplace_null_zeros.va`.
+fn test_global_event_or() -> Result<()> {
+    const SRC: &str = r#"`include "disciplines.vams"
+module global_event_or(a, b);
+    inout a, b;
+    electrical a, b;
+    real x, y;
+    event fire;
+    analog begin
+        x = 1.0;
+        y = 1.0;
+        @(initial_step("tran")) if (V(b) > 0) -> fire;
+        @(initial_step("tran") or final_step("tran")) x = 2.0;
+        @(initial_step("ac"), fire) y = 3.0;
+        I(a) <+ x*V(a);
+        I(b) <+ y*V(b);
+    end
+endmodule
+"#;
+    let root = Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_global_event_or.va");
+    std::fs::write(&root, SRC)?;
+    let desc = &compile_and_load_modules(&root, false)[0];
+    let flags = MODULEFLAG_INITIAL_STEP | MODULEFLAG_FINAL_STEP;
+    assert_eq!(desc.module_flags & flags, flags);
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    for (flags, x, y) in [
+        (EvalFlags::empty(), 1.0, 1.0),
+        (EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN, 2.0, 1.0),
+        (EvalFlags::FINAL_STEP | EvalFlags::ANALYSIS_TRAN, 2.0, 1.0),
+        (EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_AC, 1.0, 3.0),
+        (EvalFlags::FINAL_STEP | EvalFlags::ANALYSIS_AC, 1.0, 1.0),
+    ] {
+        for fire in [false, true] {
+            sim.clear();
+            sim.set_voltage("b", if fire { 1.0 } else { -1.0 });
+            instance.eval(&model, &mut sim, flags);
+            instance.load_dae(&model, &mut sim);
+            assert!((sim.read_jacobian("a", "a").0 - x).abs() < 1e-12);
+            let triggered = fire && flags.contains(EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN);
+            let want_y = if triggered { 3.0 } else { y };
+            assert!((sim.read_jacobian("b", "b").0 - want_y).abs() < 1e-12);
+        }
+    }
+    Ok(())
+}
+
 fn test_laplace_null_zeros() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -1272,18 +1320,17 @@ fn test_laplace_null_zeros() -> Result<()> {
     let mut instance = model.new_instance();
     let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
 
-    // One pole, so one state. `1 + s*tau` over a unity numerator lowers to
-    // `dx/dt = (input - x)/tau` with the output taken straight from the state:
-    // resist = -(input - x)/tau, react = x.
+    // The upstream canonical realization uses dx/dt = input - x/tau
+    // and output = x/tau, giving the same 1/(1+s*tau) transfer function.
     sim.set_voltage("in", 1.0);
     sim.set_voltage("out", 0.0);
-    sim.set_voltage("implicit_equation_0", 0.25);
+    sim.set_voltage("implicit_equation_0", 0.25 * TAU);
     instance.eval(&model, &mut sim, EvalFlags::empty());
     instance.load_dae(&model, &mut sim);
 
     let (resist, react) = sim.read_residual("implicit_equation_0");
-    float_cmp::assert_approx_eq!(f64, resist, -(1.0 - 0.25) / TAU, epsilon = 1e-3);
-    float_cmp::assert_approx_eq!(f64, react, 0.25, epsilon = 1e-9);
+    float_cmp::assert_approx_eq!(f64, resist, -(1.0 - 0.25), epsilon = 1e-12);
+    float_cmp::assert_approx_eq!(f64, react, 0.25 * TAU, epsilon = 1e-15);
 
     // A unity numerator, not a zero one: the output follows the state, so the
     // contribution is not identically zero.
@@ -1326,6 +1373,8 @@ harness! {
         Test::new("hierarchy_bus_slices", &hierarchy_bus_slices_test),
         Test::new("hierarchy_variable_width_slices", &hierarchy_variable_width_slices_test),
         Test::new("laplace_null_zeros", &test_laplace_null_zeros),
+        Test::new("global_event_or", &test_global_event_or),
+        Test::new("laplace_nd_nulls", &laplace::nd_nulls),
         Test::new("laplace_nd", &laplace::nd),
         Test::new("laplace_nd_array_vars", &laplace::nd_array_vars)
         // Disabled until the enhancement in brackets fixes the bug they expose:

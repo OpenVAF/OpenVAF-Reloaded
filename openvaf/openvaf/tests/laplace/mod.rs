@@ -190,6 +190,13 @@ pub fn nd() -> Result<()> {
     })
 }
 
+pub fn nd_nulls() -> Result<()> {
+    check("lap_nd_null_num", "laplace_nd(V(in), , '{1.0, 1e-3})", |s| {
+        c(1.0, 0.0) / poly(&[1.0, 1e-3], s)
+    })?;
+    check("lap_nd_null_den", "laplace_nd(V(in), '{2.0}, )", |_| c(2.0, 0.0))
+}
+
 // Enhancement-4 part 3: array variables as coefficient vectors
 pub fn nd_array_vars() -> Result<()> {
     check_stmt(

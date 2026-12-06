@@ -1119,8 +1119,20 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let num = self.lower_laplace_array_arg(args[1]);
         let den = self.lower_laplace_array_arg(args[2]);
 
-        let num = if num_is_roots { self.laplace_roots_to_poly(&num) } else if num.is_empty() { vec![F_ONE] } else { num };
-        let den = if den_is_roots { self.laplace_roots_to_poly(&den) } else if den.is_empty() { vec![F_ONE] } else { den };
+        let num = if num_is_roots {
+            self.laplace_roots_to_poly(&num)
+        } else if num.is_empty() {
+            vec![F_ONE]
+        } else {
+            num
+        };
+        let den = if den_is_roots {
+            self.laplace_roots_to_poly(&den)
+        } else if den.is_empty() {
+            vec![F_ONE]
+        } else {
+            den
+        };
 
         self.laplace_state_space(input, &num, &den)
     }

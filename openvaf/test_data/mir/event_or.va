@@ -2,6 +2,7 @@
 // expressions together, so the body runs when any of them occurs. Named events
 // are the only kind that carries a runtime condition today, so `@(a or b)` lowers
 // to a single guard that is true when either was triggered.
+(* openvaf_allow="unscheduled_event" *)
 module event_or;
     parameter real thresh = 0.5;
 

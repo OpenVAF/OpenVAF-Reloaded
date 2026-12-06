@@ -36,3 +36,33 @@ error: argument 2 of 'absdelta' may not be omitted
    |                   |      omitted argument
    |                   in this argument list
 
+warning[L019]: 'cross' does not schedule an event yet
+   --> /event_null_args_err.va:18:9
+   |
+18 |         @(cross(, 1)) x = 1.0;
+   |         ^^^^^^^^^^^^^^^^^^^^^^ body is evaluated unconditionally
+   |
+   = the event expression is checked but takes no part in scheduling
+   = the guarded statement runs on every evaluation, not per event
+   = unscheduled_event is set to warn by default
+
+warning[L019]: 'timer' does not schedule an event yet
+   --> /event_null_args_err.va:20:9
+   |
+20 |         @(timer(0.0, 1.0, 1n, )) x = 2.0;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ body is evaluated unconditionally
+   |
+   = the event expression is checked but takes no part in scheduling
+   = the guarded statement runs on every evaluation, not per event
+   = unscheduled_event is set to warn by default
+
+warning[L019]: 'absdelta' does not schedule an event yet
+   --> /event_null_args_err.va:22:9
+   |
+22 |         @(absdelta(V(a), , 1n)) x = 3.0;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ body is evaluated unconditionally
+   |
+   = the event expression is checked but takes no part in scheduling
+   = the guarded statement runs on every evaluation, not per event
+   = unscheduled_event is set to warn by default
+
