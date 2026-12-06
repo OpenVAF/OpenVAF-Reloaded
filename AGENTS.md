@@ -1,25 +1,25 @@
-# CLAUDE.md
+# Contributor guidance
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Build, test and architecture notes for contributors and coding assistants working in this repository.
 
 ## Project Overview
 
-OpenVAF-reloaded is a Verilog-A compiler written in Rust that outputs dynamic libraries compatible with the OSDI API (currently version 0.4). The compiler transforms Verilog-A compact device models into optimized native code for circuit simulators like ngspice, SPICE OPUS, and VACASK.
+OpenVAF-reloaded is a Verilog-A compiler written in Rust that outputs dynamic libraries compatible with the OSDI API (currently version 0.5). The compiler transforms Verilog-A compact device models into optimized native code for circuit simulators like ngspice, SPICE OPUS, and VACASK.
 
 The project is a fork of Pascal Kuthe's original OpenVAF compiler, maintained by Árpád Bűrmen since 2024, with LLVM 18 support contributed by Kreijstal.
 
 ## Build Commands
 
 ### Prerequisites
-- **Rust toolchain**: Install with profile "complete"
-- **LLVM 18 to 21**: A distribution package is enough — no source build required.
+- **Rust toolchain**: Install a current stable toolchain.
+- **LLVM 18 to 23**: A distribution package is enough — no source build required.
   Ubuntu 24.04 and later ship LLVM 18 (`apt-get install llvm-18 llvm-18-dev
   libclang-18-dev clang-18`); see README.md for other versions.
-- **Environment**: Set `LLVM_SYS_1XX_PREFIX` for the version you build against and
+- **Environment**: Set the corresponding `LLVM_SYS_*_PREFIX` for the version you build against and
   put its `bin` on `PATH` — `openvaf/target`'s build script invokes `clang` by name:
   ```bash
-  export LLVM_SYS_181_PREFIX=/usr/lib/llvm-18
-  export PATH=/usr/lib/llvm-18/bin:$PATH
+  export LLVM_SYS_211_PREFIX=/path/to/llvm21
+  export PATH="$LLVM_SYS_211_PREFIX/bin:$PATH"
   ```
 
 **There is no default LLVM version**: every build and test command that touches
@@ -28,12 +28,21 @@ auto-detect and use `./build.sh`). Without it the build fails with several hundr
 `cannot find module or crate llvm_sys` errors.
 
 ### Building the Compiler
+
+Prefer the configure/build wrapper, which detects the LLVM prefix and selects the
+matching Cargo feature:
+```bash
+./configure --llvm=21
+./build.sh --release
+```
+
+With the LLVM prefix and `PATH` set, the equivalent manual commands are:
 ```bash
 # Build release version (recommended)
-cargo build --release --features llvm18 --bin openvaf-r
+cargo build --release --features llvm21 --bin openvaf-r
 
 # Build debug version
-cargo build --features llvm18 --bin openvaf-r
+cargo build --features llvm21 --bin openvaf-r
 
 # The binaries are output to:
 # - target/release/openvaf-r (release)
@@ -43,17 +52,17 @@ cargo build --features llvm18 --bin openvaf-r
 ### Testing
 ```bash
 # Run fast tests only (default)
-cargo test --features llvm18
-cargo test --release --features llvm18  # On release build
+cargo test --features llvm21
+cargo test --release --features llvm21  # On release build
 
 # Run all tests including slow ones
-RUN_SLOW_TESTS=1 cargo test --features llvm18
+RUN_SLOW_TESTS=1 cargo test --features llvm21
 
 # Update test snapshots (when you've intentionally changed MIR/IR generation)
-UPDATE_EXPECT=1 cargo test --features llvm18
+UPDATE_EXPECT=1 cargo test --features llvm21
 ```
 
-The front-end crates (`parser`, `syntax`, `hir*`, `mir*`, `basedb`, `sourcegen`)
+The front-end crates (for example `parser`, `syntax`, `hir_ty`, `hir_lower`, `mir_opt` and `basedb`)
 need neither LLVM nor the feature flag, but `openvaf/target`'s build script still
 wants `clang`. `RUST_CHECK=1` makes it emit stubs instead, so front-end work can be
 built and tested without any LLVM present:
@@ -62,10 +71,16 @@ RUST_CHECK=1 cargo test -p hir_ty -p hir_lower -p basedb
 ```
 
 `cargo test -p openvaf --test integration` compiles models to OSDI and runs them
-against a mock simulator (`openvaf/openvaf/tests/mock_sim/`), which is the only
-harness that lowers *with* equations — the place to test analog operators
-numerically. It enumerates `external/vacask/devices`, so create that directory
-(empty is fine) if you do not have the VACASK model library checked out.
+against a mock simulator (`openvaf/openvaf/tests/mock_sim/`). This harness compiles
+through equation lowering and checks analog operators numerically. It eagerly enumerates the VACASK model directories, including `devices/spice/sn`.
+Initialize the pinned model submodule before running this harness:
+```bash
+git submodule update --init --recursive
+RUN_DEV_TESTS=1 cargo test --release --features llvm21 --test integration
+```
+`RUN_DEV_TESTS=1` enables the external model cases; `RUN_SLOW_TESTS=1` controls
+the separate slow-test gate. `RUST_CHECK=1` is for frontend-only work and must not
+be used to build or run LLVM integration tests.
 
 **Note**: Some expected test results are in `.snap` files in `openvaf/test_data/`, while others are hard-coded in test source files (e.g., `openvaf/mir_autodiff/src/builder/tests.rs`) and must be updated manually.
 
@@ -111,7 +126,7 @@ The compiler follows a multi-stage pipeline similar to rustc:
    - `linker`: Links generated code into `.osdi` dynamic libraries
 
 6. **OSDI Interface** (`openvaf/osdi`)
-   - Defines the OSDI 0.4 API structures
+   - Defines the OSDI 0.5 API structures
    - Header files in `openvaf/osdi/header/`
    - Handles module descriptors, parameters, Jacobian entries
 
@@ -171,9 +186,9 @@ Test data snapshots are in `openvaf/test_data/` organized by category:
 - `osdi/`: OSDI descriptor snapshots
 - `ui/`, `syn_ui/`: User-facing diagnostic snapshots
 
-## OSDI 0.4 API
+## OSDI 0.5 API
 
-OpenVAF-reloaded generates models with OSDI 0.4 API, which extends 0.3 with:
+OpenVAF-reloaded generates models with the OSDI 0.5 API. Its interface includes:
 - Parameter given flags for model/instance parameters
 - Jacobian array extraction functions
 - Model input lists (node pairs)
@@ -181,7 +196,9 @@ OpenVAF-reloaded generates models with OSDI 0.4 API, which extends 0.3 with:
 - Nature/discipline/unit descriptors
 - `OSDI_DESCRIPTOR_SIZE` symbol for binary compatibility
 
-The descriptor structure is backward-compatible with OSDI 0.3 when cast appropriately.
+OSDI 0.5 also carries absdelay metadata, hidden-state support and an accept callback.
+Consumers must check the exported OSDI version and descriptor size; the current
+ABI is defined in `openvaf/osdi/header/osdi_0_5.h`.
 
 ## Code Organization
 
@@ -196,7 +213,7 @@ The descriptor structure is backward-compatible with OSDI 0.3 when cast appropri
 ## Important Notes
 
 - The project uses workspace resolver version 2
-- LLVM version is pinned to 18.1.8 (`llvm-sys = "181.1.1"`)
+- LLVM is selected through the `llvm18` to `llvm23` Cargo features; there is no default LLVM feature
 - Custom salsa fork: `git = 'https://github.com/pascalkuthe/salsa'`
 - Rust edition: 2021, minimum version varies by crate
 - Release builds use `lto = "off"` and `incremental = true` for faster iteration
