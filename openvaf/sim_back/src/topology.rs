@@ -96,6 +96,17 @@ enum ContributeKind {
 }
 
 impl ContributeKind {
+    fn reactive(self) -> Self {
+        match self {
+            Self::Branch { id, is_voltage_src, .. } => {
+                Self::Branch { id, is_voltage_src, is_reactive: true }
+            }
+            Self::ImplicitEquation { equation, .. } => {
+                Self::ImplicitEquation { equation, is_reactive: true }
+            }
+        }
+    }
+
     pub fn is_reactive(self) -> bool {
         match self {
             ContributeKind::Branch { is_reactive, .. }

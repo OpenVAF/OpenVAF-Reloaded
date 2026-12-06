@@ -61,8 +61,8 @@ impl<'a> super::Builder<'a> {
                     for (contribute, mut dimension) in &*contributes {
                         let resistive_contribute = *contribute;
                         let inst = self.func.dfg.value_def(resistive_contribute).inst().unwrap();
-                        let contribute = self.topology.as_contribution(*contribute).unwrap();
-                        let contribute = self.topology.get_mut(contribute);
+                        let kind = self.topology.as_contribution(*contribute).unwrap();
+                        let contribute = self.topology.get_mut(kind);
                         if is_noise {
                             dimension = FuncCursor::new(self.func)
                                 .after_inst(inst)
@@ -85,6 +85,11 @@ impl<'a> super::Builder<'a> {
                                     val
                                 },
                             );
+                            // A ddt contribution may create a new reactive output.
+                            // Small-signal pruning must find it as well as the
+                            // original resistive output to preserve its coupling.
+                            let reactive = contribute.react;
+                            self.topology.contributes.insert(reactive, kind.reactive());
                         }
                     }
                 }
