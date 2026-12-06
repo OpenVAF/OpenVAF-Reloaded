@@ -1146,6 +1146,62 @@ endmodule
     Ok(())
 }
 
+// Issue #77: pruning a small-signal node must preserve its capacitive coupling.
+fn issue_reactive_small_signal() -> Result<()> {
+    for (opt_lvl, opt) in [
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, "o0"),
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive, "o3"),
+    ] {
+        for noise in [false, true] {
+            for existing_react in [false, true] {
+                let src = format!(
+                    r#"`include "disciplines.vams"
+module reactive_small_signal(out);
+    inout out;
+    electrical out, xn;
+    analog begin
+        I(out) <+ V(out)/1000;
+        I(xn) <+ V(xn);
+        I(out) <+ ddt(1e-9*V(xn));
+        {}
+        {}
+    end
+endmodule
+"#,
+                    if noise { "I(xn) <+ white_noise(1e-20, \"src\");" } else { "" },
+                    if existing_react { "I(out) <+ ddt(2e-9*V(out));" } else { "" },
+                );
+                let root: Utf8PathBuf = Utf8PathBuf::try_from(std::env::temp_dir())?
+                    .join(format!("openvaf_issue_reactive_{opt}_{noise}_{existing_react}.va"));
+                std::fs::write(&root, src)?;
+                let desc = compile_and_load_with_opt(&root, opt_lvl);
+                let model = desc.new_model();
+                model.process_params()?;
+                let mut instance = model.new_instance();
+                let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                let out = sim.nodes.get_index_of("out").unwrap() as u32;
+                let xn = sim.nodes.get_index_of("xn").unwrap() as u32;
+                assert!(sim.jacobian_info.contains(&(out, xn)), "reactive coupling was pruned");
+                instance.eval(&model, &mut sim, EvalFlags::empty());
+                instance.load_dae(&model, &mut sim);
+                let coupling = sim.read_jacobian("out", "xn");
+                assert!(coupling.0.abs() < 1e-15);
+                assert!((coupling.1 - 1e-9).abs() < 1e-20, "{coupling:?}");
+                let diagonal = sim.read_jacobian("out", "out");
+                assert!((diagonal.0 - 0.001).abs() < 1e-15);
+                let want_react = if existing_react { 2e-9 } else { 0.0 };
+                assert!((diagonal.1 - want_react).abs() < 1e-20);
+                assert!((sim.read_jacobian("xn", "xn").0 - 1.0).abs() < 1e-15);
+                if noise {
+                    instance.load_noise(&model, &mut sim, 1000.0);
+                    assert!((sim.read_noise(0) - 1e-20).abs() < 1e-30);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 // Issue #70: the zero-volt sensor current is observable at a different branch.
 fn issue_observed_current_collapse() -> Result<()> {
     const SRC: &str = r#"`include "disciplines.vams"
@@ -1208,6 +1264,7 @@ harness! {
     // VACASK simplified SPICE models
     Test::from_dir_filtered("vacask_spice_sn", &vacask_spice_sn_test, &is_va_file, &ignore_dev_tests, &vacask_devices().join("spice/sn")),
     [
+        Test::new("issue_reactive_small_signal", &issue_reactive_small_signal),
         Test::new("issue_observed_current_collapse", &issue_observed_current_collapse),
         Test::new("issue_inverse_compositions", &issue_inverse_compositions),
         Test::new("issue_opvar_multiplicity", &issue_opvar_multiplicity),
