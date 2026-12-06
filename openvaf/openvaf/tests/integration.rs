@@ -332,6 +332,46 @@ fn test_noise() -> Result<()> {
     Ok(())
 }
 
+/// A branching analog operator must compile in a case's default arm.
+fn test_case_default() -> Result<()> {
+    let src = std::fs::read_to_string(openvaf_test_data("osdi").join("case_default.va"))?;
+    for (opt_lvl, opt) in [
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, "o0"),
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive, "o3"),
+    ] {
+        for mode in [0, 1] {
+            let root = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_case_default_{opt}_{mode}.va"));
+            let src = src.replace(
+                "parameter integer mode = 1;",
+                &format!("parameter integer mode = {mode};"),
+            );
+            std::fs::write(&root, src)?;
+            let desc = compile_and_load_with_opt(&root, opt_lvl);
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("in", 1.0);
+            let states: Vec<_> = sim
+                .nodes
+                .iter()
+                .copied()
+                .filter(|name| name.starts_with("implicit_equation_"))
+                .collect();
+            for state in states {
+                sim.set_voltage(state, 0.25);
+            }
+            instance.eval(&model, &mut sim, EvalFlags::empty());
+            instance.load_dae(&model, &mut sim);
+            for branch in ["flow(viacase)", "flow(viaif)"] {
+                assert!((sim.read_residual(branch).0 - 0.25).abs() < 1e-12);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Nested calls to the same function must preserve each evaluated input.
 fn test_nested_function() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
@@ -1365,6 +1405,7 @@ harness! {
         Test::new("$limit", &test_limit),
         Test::new("noise", &test_noise),
         Test::new("nested_function", &test_nested_function),
+        Test::new("case_default", &test_case_default),
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),

@@ -298,6 +298,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         if let Some(default_case) =
             case_arms.iter().find(|arm| matches!(arm.cond, CaseCond::Default))
         {
+            // All predecessors of the fall-through block are now known.
+            // Seal it before an analog operator creates successor blocks.
+            self.ctx.ensured_sealed();
             self.lower_stmt(default_case.body);
         }
 
