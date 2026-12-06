@@ -12,7 +12,9 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
-use crate::compile_and_load;
+use openvaf::LLVMCodeGenOptLevel;
+
+use crate::compile_and_load_with_opt;
 use crate::load::EvalFlags;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,7 +118,7 @@ fn solve(mut a: Vec<Vec<C64>>, mut b: Vec<C64>) -> Vec<C64> {
 
 /// Compiles a module with the given declarations and analog statement and returns
 /// H(jw) = V(out)/V(in) for every w in `OMEGAS`.
-fn simulate(name: &str, decls: &str, stmt: &str) -> Result<Vec<C64>> {
+fn simulate(name: &str, decls: &str, stmt: &str, opt_lvl: LLVMCodeGenOptLevel) -> Result<Vec<C64>> {
     let src = format!(
         "`include \"disciplines.vams\"\n\
          module {name}(in, out);\n\
@@ -129,7 +131,7 @@ fn simulate(name: &str, decls: &str, stmt: &str) -> Result<Vec<C64>> {
     let root_file: Utf8PathBuf =
         Utf8PathBuf::try_from(std::env::temp_dir())?.join(format!("openvaf_laplace_{name}.va"));
     std::fs::write(&root_file, src)?;
-    let desc = compile_and_load(&root_file);
+    let desc = compile_and_load_with_opt(&root_file, opt_lvl);
     let model = desc.new_model();
     model.process_params()?;
     let mut instance = model.new_instance();
@@ -171,14 +173,20 @@ fn check(name: &str, filter: &str, expected: impl Fn(C64) -> C64) -> Result<()> 
 }
 
 fn check_stmt(name: &str, decls: &str, stmt: &str, expected: impl Fn(C64) -> C64) -> Result<()> {
-    let h = simulate(name, decls, stmt)?;
-    for (w, h) in OMEGAS.into_iter().zip(h) {
-        let want = expected(c(0.0, w));
-        let err = (h - want).abs() / want.abs();
-        assert!(
-            err < 1e-9,
-            "{name}: H(j{w:e}) = {h:?}, expected {want:?} (relative error {err:e})"
-        );
+    for (opt_lvl, opt) in [
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelNone, "o0"),
+        (LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive, "o3"),
+    ] {
+        let name = format!("{name}_{opt}");
+        let h = simulate(&name, decls, stmt, opt_lvl)?;
+        for (w, h) in OMEGAS.into_iter().zip(h) {
+            let want = expected(c(0.0, w));
+            let err = (h - want).abs();
+            assert!(
+                err <= 1e-12 + 1e-9 * want.abs(),
+                "{name}: H(j{w:e}) = {h:?}, expected {want:?} (absolute error {err:e})"
+            );
+        }
     }
     Ok(())
 }
@@ -212,7 +220,6 @@ pub fn nd_array_vars() -> Result<()> {
 }
 
 // integer coefficients are converted to real (LRM 9.19)
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn nd_int_coeffs() -> Result<()> {
     check("lap_nd_int", "laplace_nd(V(in), '{1}, '{1, 1e-3})", |s| {
         c(1.0, 0.0) / poly(&[1.0, 1e-3], s)
@@ -220,7 +227,6 @@ pub fn nd_int_coeffs() -> Result<()> {
 }
 
 // laplace_zp: zeros and poles as (re, im) pairs, normalized to DC gain 1
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_real() -> Result<()> {
     check("lap_zp", "laplace_zp(V(in), '{-1e4, 0.0}, '{-1e3, 0.0, -1e5, 0.0})", |s| {
         root_poly(&[-1e4, 0.0], s) / root_poly(&[-1e3, 0.0, -1e5, 0.0], s)
@@ -228,7 +234,6 @@ pub fn zp_real() -> Result<()> {
 }
 
 // a complex-conjugate pole pair: (re, im) = (-1e3, +-2e3)
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_complex() -> Result<()> {
     check("lap_zp_cplx", "laplace_zp(V(in), '{-1e5, 0.0}, '{-1e3, 2e3, -1e3, -2e3})", |s| {
         root_poly(&[-1e5, 0.0], s) / root_poly(&[-1e3, 2e3, -1e3, -2e3], s)
@@ -236,7 +241,6 @@ pub fn zp_complex() -> Result<()> {
 }
 
 // a zero at the origin contributes the factor s
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_origin_zero() -> Result<()> {
     check("lap_zp_origin", "laplace_zp(V(in), '{0.0, 0.0}, '{-1e3, 0.0})", |s| {
         root_poly(&[0.0, 0.0], s) / root_poly(&[-1e3, 0.0], s)
@@ -244,7 +248,6 @@ pub fn zp_origin_zero() -> Result<()> {
 }
 
 // laplace_np: numerator coefficients, denominator roots
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn np() -> Result<()> {
     check("lap_np", "laplace_np(V(in), '{1.0, 1e-4}, '{-1e3, 0.0})", |s| {
         poly(&[1.0, 1e-4], s) / root_poly(&[-1e3, 0.0], s)
@@ -252,7 +255,6 @@ pub fn np() -> Result<()> {
 }
 
 // laplace_zd: numerator roots, denominator coefficients
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zd() -> Result<()> {
     check("lap_zd", "laplace_zd(V(in), '{-1e4, 0.0}, '{1.0, 1e-3})", |s| {
         root_poly(&[-1e4, 0.0], s) / poly(&[1.0, 1e-3], s)
@@ -260,7 +262,6 @@ pub fn zd() -> Result<()> {
 }
 
 // integer literals in a root vector (the LRM's own examples are written like this)
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_int_roots() -> Result<()> {
     check("lap_zp_int", "laplace_zp(V(in), '{-10000, 0}, '{-1000, 0})", |s| {
         root_poly(&[-1e4, 0.0], s) / root_poly(&[-1e3, 0.0], s)
@@ -268,7 +269,6 @@ pub fn zp_int_roots() -> Result<()> {
 }
 
 // LRM 4.5.11: the zeros argument may be a null argument
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_null_zeros() -> Result<()> {
     check("lap_zp_null", "laplace_zp(V(in), , '{-1e3, 0.0})", |s| {
         c(1.0, 0.0) / root_poly(&[-1e3, 0.0], s)

@@ -1377,18 +1377,14 @@ harness! {
         Test::new("global_event_or", &test_global_event_or),
         Test::new("laplace_nd_nulls", &laplace::nd_nulls),
         Test::new("laplace_nd", &laplace::nd),
-        Test::new("laplace_nd_array_vars", &laplace::nd_array_vars)
-        // Disabled until the enhancement in brackets fixes the bug they expose:
-        // integer coefficients crash the compiler (E214)
-        // Test::new("laplace_nd_int_coeffs", &laplace::nd_int_coeffs),
-        // Test::new("laplace_zp_int_roots", &laplace::zp_int_roots),
-        // root vectors are not read as normalized (re, im) pairs (E31 + E395)
-        // Test::new("laplace_zp_real", &laplace::zp_real),
-        // Test::new("laplace_zp_complex", &laplace::zp_complex),
-        // Test::new("laplace_zp_origin_zero", &laplace::zp_origin_zero),
-        // Test::new("laplace_np", &laplace::np),
-        // Test::new("laplace_zd", &laplace::zd),
-        // the null argument `laplace_zp(x, , p)` is a syntax error (E453)
-        // Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros)
+        Test::new("laplace_nd_array_vars", &laplace::nd_array_vars),
+        Test::new("laplace_nd_int_coeffs", &laplace::nd_int_coeffs),
+        Test::new("laplace_zp_int_roots", &laplace::zp_int_roots),
+        Test::new("laplace_zp_real", &laplace::zp_real),
+        Test::new("laplace_zp_complex", &laplace::zp_complex),
+        Test::new("laplace_zp_origin_zero", &laplace::zp_origin_zero),
+        Test::new("laplace_np", &laplace::np),
+        Test::new("laplace_zd", &laplace::zd),
+        Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros)
     ]
 }
