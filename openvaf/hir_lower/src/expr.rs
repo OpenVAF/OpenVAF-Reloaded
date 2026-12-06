@@ -1153,26 +1153,65 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.array_coeffs(expr)
     }
 
-    /// Expands a list of roots `[r0, r1, ...]` into ascending-power polynomial coefficients of
-    /// `(s - r0)(s - r1)...`, i.e. `poly[i]` is the coefficient of `s^i`.
+    /// Expands (real, imaginary) pairs into ascending coefficients of
+    /// `prod_k (1 - s/r_k)` (LRM 4.5.11). A root at zero contributes `s`.
     fn laplace_roots_to_poly(&mut self, roots: &[Value]) -> Vec<Value> {
-        let mut poly = vec![F_ONE];
-        for &root in roots {
-            let n = poly.len();
-            let mut next = Vec::with_capacity(n + 1);
-            for i in 0..=n {
-                let rp = if i < n { Some(self.ctx.ins().fmul(root, poly[i])) } else { None };
-                let term = match (i >= 1 && i - 1 < n, rp) {
-                    (true, Some(rp)) => self.ctx.ins().fsub(poly[i - 1], rp),
-                    (true, None) => poly[i - 1],
-                    (false, Some(rp)) => self.ctx.ins().fneg(rp),
-                    (false, None) => F_ZERO,
-                };
-                next.push(term);
+        let one = self.ctx.fconst(1.0);
+        // running polynomial, real and imaginary parts, ascending powers of s
+        let mut re = vec![one];
+        let mut im = vec![F_ZERO];
+
+        for pair in roots.chunks(2) {
+            let sigma = pair[0];
+            // an odd-length vector is malformed; treat the missing part as zero
+            let omega = pair.get(1).copied().unwrap_or(F_ZERO);
+
+            // |r|^2 decides both the reciprocal and whether the root is zero
+            let s2 = self.ctx.ins().fmul(sigma, sigma);
+            let w2 = self.ctx.ins().fmul(omega, omega);
+            let mag2 = self.ctx.ins().fadd(s2, w2);
+            let is_zero = self.ctx.ins().feq(mag2, F_ZERO);
+            // divide by 1 instead of 0 in the branch the select discards
+            let denom = self.ctx.make_select(is_zero, |_ctx, b| if b { one } else { mag2 });
+
+            // 1/r = conj(r)/|r|^2, so the s coefficient of (1 - s/r) is
+            // (-sigma + j*omega)/|r|^2; a zero root makes the factor a bare s.
+            let inv_re = self.ctx.ins().fdiv(sigma, denom);
+            let c1_re_nonzero = self.ctx.ins().fneg(inv_re);
+            let c1_im_nonzero = self.ctx.ins().fdiv(omega, denom);
+
+            let c0 = self.ctx.make_select(is_zero, |_ctx, b| if b { F_ZERO } else { one });
+            let c1_re =
+                self.ctx.make_select(is_zero, |_ctx, b| if b { one } else { c1_re_nonzero });
+            let c1_im =
+                self.ctx.make_select(is_zero, |_ctx, b| if b { F_ZERO } else { c1_im_nonzero });
+
+            // multiply the running polynomial by [c0, c1]
+            let mut next_re = vec![F_ZERO; re.len() + 1];
+            let mut next_im = vec![F_ZERO; re.len() + 1];
+            for i in 0..re.len() {
+                // times c0, whose imaginary part is always zero
+                let t_re = self.ctx.ins().fmul(re[i], c0);
+                let t_im = self.ctx.ins().fmul(im[i], c0);
+                next_re[i] = self.ctx.ins().fadd(next_re[i], t_re);
+                next_im[i] = self.ctx.ins().fadd(next_im[i], t_im);
+
+                // times c1, shifted up one power of s
+                let rr = self.ctx.ins().fmul(re[i], c1_re);
+                let ii = self.ctx.ins().fmul(im[i], c1_im);
+                let ri = self.ctx.ins().fmul(re[i], c1_im);
+                let ir = self.ctx.ins().fmul(im[i], c1_re);
+                let real = self.ctx.ins().fsub(rr, ii);
+                let imag = self.ctx.ins().fadd(ri, ir);
+                next_re[i + 1] = self.ctx.ins().fadd(next_re[i + 1], real);
+                next_im[i + 1] = self.ctx.ins().fadd(next_im[i + 1], imag);
             }
-            poly = next;
+            re = next_re;
+            im = next_im;
         }
-        poly
+
+        // The conjugate pairs the LRM requires cancel the imaginary parts.
+        re
     }
 
     /// Builds a controllable-canonical-form state-space realization of `H(s) = num(s)/den(s)`
