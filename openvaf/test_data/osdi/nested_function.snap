@@ -3,6 +3,6 @@ units = "", desc = "Multiplier (Verilog-A $mfactor)", flags = ParameterFlags(PAR
 
 1 terminals
 node "p" units = "V", runits = "A"
-jacobian (p, p) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST)
+jacobian (p, p) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_RESIST_CONST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_RESIST_OPTIME_CONST | JACOBIAN_ENTRY_REACT_OPTIME_CONST)
 0 states
 has bound_step false
