@@ -165,7 +165,6 @@ impl JumpKind {
             JumpKind::Break => "break",
             JumpKind::Continue => "continue",
         }
-
     }
 }
 
@@ -843,11 +842,14 @@ impl ExprValidator<'_, '_> {
             _ if !self.parent.db.full_semantics() => IllegalRandomKind::RequiresFullSemantics,
             _ => {
                 let init_kind = match self.parent.owner {
-                    DefWithBodyId::ModuleId { initial: true, .. } => {
+                    DefWithBodyId::ModuleId { kind: ModuleBodyKind::AnalogInitial, .. } => {
                         Some(IllegalRandomKind::AnalogInitial)
                     }
                     DefWithBodyId::VarId(_) => Some(IllegalRandomKind::VarInit),
-                    DefWithBodyId::ModuleId { initial: false, .. }
+                    DefWithBodyId::ModuleId {
+                        kind: ModuleBodyKind::Analog | ModuleBodyKind::Procedural,
+                        ..
+                    }
                     | DefWithBodyId::FunctionId(_) => None,
                     _ => Some(IllegalRandomKind::ParamInit),
                 };
@@ -868,7 +870,7 @@ impl ExprValidator<'_, '_> {
     /// untyped `$random`/`$arandom` calls (initializers allow a constant seed).
     fn validate_user_call(&mut self, expr: ExprId, fun: FunctionId) {
         let (kind, allow_const) = match self.parent.owner {
-            DefWithBodyId::ModuleId { initial: true, .. } => {
+            DefWithBodyId::ModuleId { kind: ModuleBodyKind::AnalogInitial, .. } => {
                 (IllegalRandomKind::AnalogInitial, false)
             }
             DefWithBodyId::VarId(_) => (IllegalRandomKind::VarInit, true),

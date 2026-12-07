@@ -10,8 +10,8 @@ use stdx::{ignore_dev_tests, openvaf_test_data, project_root};
 use target::spec::Target;
 
 use crate::load::{
-    load_osdi_lib, EvalFlags, EvalRetFlags, OsdiDescriptor, OsdiInstance, OsdiModel, MODULEFLAG_COMPACT,
-    MODULEFLAG_FINAL_STEP, MODULEFLAG_INITIAL_STEP,
+    load_osdi_lib, EvalFlags, EvalRetFlags, OsdiDescriptor, OsdiInstance, OsdiModel,
+    MODULEFLAG_COMPACT, MODULEFLAG_FINAL_STEP, MODULEFLAG_INITIAL_STEP,
 };
 use crate::mock_sim::{MockSimulation, ALPHA};
 
@@ -114,7 +114,10 @@ fn compile_and_load_modules_with(opts: &openvaf::Opts) -> &'static [OsdiDescript
 }
 
 fn compiles(root_file: &Utf8Path, compact: bool) -> bool {
-    matches!(openvaf::compile(&compile_opts(root_file, compact)).unwrap(), CompilationTermination::Compiled { .. })
+    matches!(
+        openvaf::compile(&compile_opts(root_file, compact)).unwrap(),
+        CompilationTermination::Compiled { .. }
+    )
 }
 
 fn compile_opts(root_file: &Utf8Path, compact: bool) -> openvaf::Opts {
@@ -363,20 +366,21 @@ fn test_case_default() -> Result<()> {
                 &format!("parameter integer mode = {mode};"),
             );
             std::fs::write(&root, src)?;
-            let desc = compile_and_load_with_opt(&root, opt_lvl);
+            let libs = compile_and_load_modules_with_opt(&root, false, opt_lvl);
+            assert_eq!(libs.len(), 1);
+            let desc = &libs[0];
+            assert!(!desc.transitions().is_empty());
             let model = desc.new_model();
             model.process_params()?;
             let mut instance = model.new_instance();
             let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
             sim.set_voltage("in", 1.0);
-            let states: Vec<_> = sim
-                .nodes
-                .iter()
-                .copied()
-                .filter(|name| name.starts_with("implicit_equation_"))
-                .collect();
-            for state in states {
-                sim.set_voltage(state, 0.25);
+            // Full Verilog-A transition() reads the simulator output during
+            // transient evaluation, including when nested in a case arm.
+            sim.dt = 1e-6;
+            sim.abstime = 1e-6;
+            for i in 0..desc.transitions().len() {
+                instance.set_transition_output(i, 0.25);
             }
             instance.eval(&model, &mut sim, EvalFlags::empty());
             instance.load_dae(&model, &mut sim);

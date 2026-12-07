@@ -200,6 +200,11 @@ OSDI 0.5 also carries absdelay metadata, hidden-state support and an accept call
 Consumers must check the exported OSDI version and descriptor size; the current
 ABI is defined in `openvaf/osdi/header/osdi_0_5.h`.
 
+Full Verilog-A operators such as `transition()` and untyped random generators
+require `-s` (`--hidden-state`) and a simulator that implements the corresponding
+OSDI state and transition interfaces. In compact mode, `transition()` passes its
+input through; see `Verilog-A.md` for the upstream feature and simulator requirements.
+
 ## Code Organization
 
 - **openvaf/**: Main compiler crates
