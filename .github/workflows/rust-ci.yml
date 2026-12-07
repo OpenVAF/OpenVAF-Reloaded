@@ -273,10 +273,6 @@ jobs:
         cargo build --release --package openvaf --features llvm21
         cargo build --release --package osdi --features llvm21
         cargo build --release --package mir_llvm --features llvm21
-    #- name: Show sccache stats
-    #  if: github.event_name != 'release' && github.event_name != 'workflow_dispatch'
-    #  shell: msys2 {0}
-    #  run: $SCCACHE_PATH --show-stats
 
     - name: Run tests
       shell: msys2 {0}
