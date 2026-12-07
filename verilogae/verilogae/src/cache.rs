@@ -44,7 +44,7 @@ fn hash(db: &CompilationDB, module: Option<&str>) -> md5::Digest {
         }
     }
 
-    hash_builder.compute()
+    hash_builder.finalize()
 }
 
 pub(crate) fn lookup(
