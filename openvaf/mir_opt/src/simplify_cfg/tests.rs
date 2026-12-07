@@ -272,3 +272,29 @@ pub fn keep_unreachable_block_with_live_results() {
         "unreachable block was removed despite live uses:\n{printed}"
     );
 }
+
+/// Replacing a branch with a jump must detach its condition's use, including
+/// when the condition is instruction-defined and therefore checked by validate.
+#[test]
+fn empty_exit_branch_detaches_condition() {
+    for (then_bb, else_bb) in [("block1", "block2"), ("block2", "block1")] {
+        let raw = format!(
+            "function %exit_branch(v4) {{
+            block0:
+                v5 = ilt v4, v4
+                br v5, {then_bb}, {else_bb}
+            block1:
+                exit
+            block2:
+                v6 = iadd v4, v4
+                exit
+            }}"
+        );
+        let (mut func, _) = parse_function(&raw).unwrap();
+        let mut cfg = ControlFlowGraph::new();
+        cfg.compute(&func);
+        simplify_cfg(&mut func, &mut cfg);
+        assert!(func.dfg.value_dead(5u32.into()), "condition retains a removed branch use");
+        assert!(func.validate());
+    }
+}

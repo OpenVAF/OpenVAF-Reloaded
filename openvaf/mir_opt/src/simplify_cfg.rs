@@ -690,8 +690,9 @@ impl<'a> SimplifyCfg<'a> {
             {
                 if self.is_empty_exit_bb(then_dst) {
                     // Replace Branch with jump to else_dst
-                    self.func.dfg.insts[terminator] =
-                        InstructionData::Jump { destination: else_dst };
+                    self.func
+                        .dfg
+                        .update_inst(terminator, InstructionData::Jump { destination: else_dst });
 
                     // Recompute cfg for block
                     self.cfg.recompute_block(self.func, bb);
@@ -699,8 +700,9 @@ impl<'a> SimplifyCfg<'a> {
                     return;
                 } else if self.is_empty_exit_bb(else_dst) {
                     // Replace branch with jump to then_dst
-                    self.func.dfg.insts[terminator] =
-                        InstructionData::Jump { destination: then_dst };
+                    self.func
+                        .dfg
+                        .update_inst(terminator, InstructionData::Jump { destination: then_dst });
 
                     // Recompute cfg for block
                     self.cfg.recompute_block(self.func, bb);
