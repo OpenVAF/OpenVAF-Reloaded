@@ -5,10 +5,7 @@ use hir_lower::{HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKin
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
 use mir::cursor::{Cursor, FuncCursor};
-use mir::{
-    strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
-    Value,
-};
+use mir::{strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, Value};
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
     dead_code_elimination, inst_combine, propagate_direct_taint, propagate_taint, simplify_cfg,

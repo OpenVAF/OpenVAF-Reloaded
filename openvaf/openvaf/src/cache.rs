@@ -77,7 +77,7 @@ fn hash(db: &CompilationDB, opts: &Opts) -> md5::Digest {
         }
     }
 
-    hash_builder.compute()
+    hash_builder.finalize()
 }
 
 pub fn file_name(db: &CompilationDB, opts: &Opts) -> String {
@@ -98,7 +98,7 @@ mod tests {
     ) -> md5::Digest {
         let mut hash = md5::Context::new();
         consume_codegen_settings(&mut hash, target, target_cpu, opt_lvl, codegen_opts);
-        hash.compute()
+        hash.finalize()
     }
 
     fn strings(parts: &[&str]) -> Vec<String> {

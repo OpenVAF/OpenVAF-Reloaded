@@ -17,6 +17,9 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 heck = "0.5"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cross_compile)'] }
+
 [dev-dependencies]
 xshell = "0.2.3"
 indexmap = "2.0"

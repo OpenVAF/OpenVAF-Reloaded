@@ -19,6 +19,7 @@ llvm20 = ["openvaf/llvm20"]
 llvm21 = ["openvaf/llvm21"]
 llvm22 = ["openvaf/llvm22"]
 llvm23 = ["openvaf/llvm23"]
+nightly = []
 
 [dependencies]
 
