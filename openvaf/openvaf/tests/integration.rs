@@ -4,7 +4,6 @@ use std::path::Path;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use expect_test::expect_file;
-use float_cmp::assert_approx_eq;
 use mini_harness::{harness, Result};
 use openvaf::{CompilationDestination, CompilationTermination, LLVMCodeGenOptLevel};
 use stdx::{ignore_dev_tests, openvaf_test_data, project_root};

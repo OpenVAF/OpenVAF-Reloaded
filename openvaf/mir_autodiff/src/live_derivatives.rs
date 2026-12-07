@@ -262,18 +262,6 @@ pub struct LiveDerivatives {
 }
 
 impl LiveDerivatives {
-    fn print_d_matrix(builder: &LiveDerivativeBuilder, mat: &SparseBitMatrix<Inst, Derivative>) {
-        for inst in mat.rows() {
-            print!("{:?} -> {:?} : ", inst, builder.func.dfg.inst_results(inst));
-            for d in mat.iter(inst) {
-                let u = builder.intern.get_unknown(d);
-                let v = builder.intern.unknowns[u];
-                print!("{:?} ", v);
-            }
-            println!();
-        }
-    }
-
     pub fn build(
         func: &Function,
         intern: &mut DerivativeIntern,

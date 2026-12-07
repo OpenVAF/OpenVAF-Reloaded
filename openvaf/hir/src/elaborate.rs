@@ -42,7 +42,7 @@ use std::ops::Range;
 
 use basedb::{AstId, AstIdMap, BaseDB, VfsStorage};
 use hir_def::db::HirDefDB;
-use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
+use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem};
 use hir_def::nameres::diagnostics::DefDiagnostic;
 use hir_def::ItemTreeId;
 use syntax::name::{AsName, Name};

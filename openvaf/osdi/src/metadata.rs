@@ -3,7 +3,6 @@ use std::iter::once;
 
 use hir::{CompilationDB, GlobalEvent, ParamSysFun, Type};
 use hir_def::db::HirDefDB;
-use hir_def::ndatable::NDATable;
 use hir_lower::{CurrentKind, ImplicitEquation, ParamKind};
 use lasso::{Rodeo, Spur};
 use llvm_sys::core::{
@@ -116,7 +115,6 @@ impl osdi_0_5::OsdiAttributeValue {
                     // Fill initializer array
                     elems[0] = entry;
                 }
-                _ => panic!("Unknown attribute value union member type."),
             }
             // Construct array
             &*LLVMConstArray2(elem_ty, elems.as_mut_ptr(), len)
@@ -470,7 +468,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
             let noise_source_type: Vec<_> =
                 zip(&module.dae_system.noise_sources, &self.inst_data.noise)
-                    .map(|(src, eval_outputs)| match src.kind {
+                    .map(|(src, _)| match src.kind {
                         NoiseSourceKind::WhiteNoise { .. } => NOISE_TYPE_WHITE,
                         NoiseSourceKind::FlickerNoise { .. } => NOISE_TYPE_FLICKER,
                         NoiseSourceKind::NoiseTable { .. } => NOISE_TYPE_TABLE,
