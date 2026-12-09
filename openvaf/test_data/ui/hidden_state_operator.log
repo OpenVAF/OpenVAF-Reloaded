@@ -1,0 +1,27 @@
+warning[L020]: 'transition' has no effect without hidden state
+   --> /hidden_state_operator.va:10:17
+   |
+10 |         I(a) <+ transition(V(a), 0, 1n, 1n);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'slew' has no effect without hidden state
+   --> /hidden_state_operator.va:11:17
+   |
+11 |         I(b) <+ slew(V(b), 1e6);
+   |                 ^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'last_crossing' always returns -1 without hidden state
+   --> /hidden_state_operator.va:12:17
+   |
+12 |         I(c) <+ last_crossing(V(c), 1);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ always returns -1
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+

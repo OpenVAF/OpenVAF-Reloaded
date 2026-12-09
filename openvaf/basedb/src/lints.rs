@@ -184,5 +184,7 @@ pub mod builtin {
         // off by default, enable with `--warn reserved_module_name`
         pub const reserved_module_name = LintData{default_lvl: Allow, documentation_id: 18};
         pub const unscheduled_event = LintData{default_lvl: Warn, documentation_id: 19};
+        // `transition()`, `slew()` and `last_crossing()` do nothing without `-s`
+        pub const hidden_state_operator = LintData{default_lvl: Warn, documentation_id: 20};
     }
 }

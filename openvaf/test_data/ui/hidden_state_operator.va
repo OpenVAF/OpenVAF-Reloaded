@@ -1,0 +1,24 @@
+`include "disciplines.vams"
+
+// UI tests compile without hidden state (no -s). transition(), slew() with a
+// rate and last_crossing() then keep nothing between evaluations, which the
+// `hidden_state_operator` lint reports.
+module hidden_state_operator(a, b, c, d, e, f);
+    inout a, b, c, d, e, f;
+    electrical a, b, c, d, e, f;
+    analog begin
+        I(a) <+ transition(V(a), 0, 1n, 1n);
+        I(b) <+ slew(V(b), 1e6);
+        I(c) <+ last_crossing(V(c), 1);
+
+        // slew() without a rate limits nothing in either mode
+        I(d) <+ slew(V(d));
+
+        // absdelay() needs no hidden state
+        I(e) <+ absdelay(V(e), 1n);
+
+        // silenced for a single statement
+        (* openvaf_allow = "hidden_state_operator" *)
+        I(f) <+ transition(V(f));
+    end
+endmodule

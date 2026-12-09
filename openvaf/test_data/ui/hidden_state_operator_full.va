@@ -1,0 +1,14 @@
+`include "disciplines.vams"
+
+// Compiled with full Verilog-A semantics (like -s, see hir/tests/data_tests.rs).
+// The operators keep hidden state, so the `hidden_state_operator` lint must
+// stay quiet: there is no .log file because no diagnostics are expected.
+module hidden_state_operator_full(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(a) <+ transition(V(a), 0, 1n, 1n);
+        I(b) <+ slew(V(b), 1e6);
+        I(c) <+ last_crossing(V(c), 1);
+    end
+endmodule
