@@ -1,13 +1,13 @@
 use basedb::diagnostics::{Diagnostic, Label, LabelStyle, Report};
 use basedb::lints::builtin::{
-    const_simparam, trivial_probe, unscheduled_event, variant_const_simparam,
+    const_simparam, hidden_state_operator, trivial_probe, unscheduled_event, variant_const_simparam,
 };
 use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstIdMap, BaseDB, FileId};
 pub use body::BodyValidationDiagnostic;
 use hir_def::body::BodySourceMap;
 use hir_def::{
-    DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
+    BuiltIn, DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
     NodeTypeDecl,
 };
 use syntax::name::Name;
@@ -136,6 +136,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
             BodyValidationDiagnostic::UnscheduledEvent { stmt, .. } => {
                 let src = self.body_sm.lint_src(stmt, unscheduled_event);
                 Some((unscheduled_event, src))
+            }
+            BodyValidationDiagnostic::HiddenStateOperator { stmt, .. } => {
+                let src = self.body_sm.lint_src(stmt, hidden_state_operator);
+                Some((hidden_state_operator, src))
             }
             _ => None,
         }
@@ -471,6 +475,33 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     ]);
 
                 res
+            }
+            BodyValidationDiagnostic::HiddenStateOperator { expr, func, .. } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                let (message, label) = if func == BuiltIn::last_crossing {
+                    (
+                        "'last_crossing' always returns -1 without hidden state".to_owned(),
+                        "always returns -1",
+                    )
+                } else {
+                    (
+                        format!("'{func:?}' has no effect without hidden state"),
+                        "replaced by its first argument",
+                    )
+                };
+
+                Report::error()
+                    .with_message(message)
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: label.to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: compile with -s to enable hidden state; the simulator must support it too"
+                            .to_owned(),
+                    ])
             }
             BodyValidationDiagnostic::IncompatibleNatureAccess {
                 ref candidates,

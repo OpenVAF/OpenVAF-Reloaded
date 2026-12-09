@@ -28,14 +28,20 @@ fn cli_lints(file: &Path) -> Vec<(String, LintLevel)> {
     }
 }
 
+/// UI tests that are compiled with full Verilog-A semantics, the way `-s` does.
+fn full_semantics(file: &Path) -> bool {
+    file.file_stem().and_then(|stem| stem.to_str()) == Some("hidden_state_operator_full")
+}
+
 fn ui_test(file: &Path) -> Result {
-    let db = CompilationDB::new_fs(
+    let mut db = CompilationDB::new_fs(
         AbsPathBuf::assert(file.canonicalize().unwrap()),
         &[],
         &[],
         &cli_lints(file),
     )
     .unwrap();
+    db.set_full_semantics_flag(full_semantics(file));
     let actual = db.compilation_unit().test_diagnostics(&db);
     expect_file![file.with_extension("log")].assert_eq(&actual);
     Ok(())

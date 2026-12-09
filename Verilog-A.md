@@ -57,6 +57,8 @@ Models are by default compiled without hidden state support. This is appropriate
 
 To compile a device with hidden state support the command line option `-s` (`--hidden-state`) must be given. To inspect the list of hidden states of a model after the compilation is finished, pass the `--dump-hs` command line option. For Verilog-A constructs that introduce hidden state to work properly you must compile with `-s` and use a simulator that properly supports it (VACASK at this point). 
 
+Without `-s` the operators `transition()` and `slew()` return their first argument unchanged and `last_crossing()` returns -1. The compiler reports each such call with the `hidden_state_operator` lint, which is a warning by default. Pass `--allow hidden_state_operator` to silence it, `--deny hidden_state_operator` to turn it into an error, or put the attribute `(* openvaf_allow = "hidden_state_operator" *)` on a statement. `slew()` without a rate argument limits nothing in either mode and is not reported.
+
 See the tests and demos in VACASK to find out more. 
 
 Random generators

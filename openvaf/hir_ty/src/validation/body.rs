@@ -105,6 +105,15 @@ pub enum BodyValidationDiagnostic {
         func: BuiltIn,
     },
 
+    /// `transition()`, `slew()` with a rate or `last_crossing()` in a module that
+    /// is compiled without hidden state (no `-s`). Lowering replaces the first two
+    /// with their first argument and `last_crossing()` with -1.
+    HiddenStateOperator {
+        expr: ExprId,
+        stmt: StmtId,
+        func: BuiltIn,
+    },
+
     IncompatibleNatureAccess {
         candidates: [Option<(Name, Name)>; 2],
         access_nature: Option<NatureId>,
@@ -933,6 +942,26 @@ impl ExprValidator<'_, '_> {
                 | BuiltIn::rdist_erlang
         ) {
             self.validate_random(expr, args, call, signature.clone());
+        }
+
+        // Must match the lowering of these operators in `hir_lower`: without hidden
+        // state they keep nothing from one evaluation to the next. `slew()` without
+        // a rate is a passthrough in both modes. An operator in an illegal context
+        // is already an error.
+        let needs_hidden_state = match call {
+            BuiltIn::transition | BuiltIn::last_crossing => true,
+            BuiltIn::slew => args.len() > 1,
+            _ => false,
+        };
+        if needs_hidden_state
+            && self.parent.ctx.allow_analog_operator()
+            && !self.parent.db.full_semantics()
+        {
+            self.report(BodyValidationDiagnostic::HiddenStateOperator {
+                expr,
+                stmt: self.stmt,
+                func: call,
+            });
         }
 
         match call {
