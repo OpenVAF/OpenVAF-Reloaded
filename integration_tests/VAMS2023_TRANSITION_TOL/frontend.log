@@ -1,0 +1,9 @@
+warning[L020]: 'transition' has no effect without hidden state
+   --> /vams2023_transition_tol.va:29:17
+   |
+29 |         drive = transition(level, 0.0, speed, 2.0 * speed, tol);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+

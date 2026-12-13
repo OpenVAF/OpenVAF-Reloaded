@@ -1,0 +1,54 @@
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:26:14
+   |
+26 |         y1 = transition(level);
+   |              ^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:27:14
+   |
+27 |         y2 = transition(level, 0.0);
+   |              ^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:28:14
+   |
+28 |         y3 = transition(level, 0.0, tr);
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:29:14
+   |
+29 |         y4 = transition(level, 0.0, tr, tf);
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:30:14
+   |
+30 |         y5 = transition(level, 0.0, tr, tf, tol);
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
+warning[L020]: 'transition' has no effect without hidden state
+   --> /transition_tolerance.va:34:14
+   |
+34 |         y1 = transition(level, 0.0, speed, speed * 2.0, speed / 100.0);
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+
