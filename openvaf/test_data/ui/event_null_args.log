@@ -48,3 +48,12 @@ warning[L019]: 'absdelta' does not schedule an event yet
    = the guarded statement runs on every evaluation, not per event
    = unscheduled_event is set to warn by default
 
+warning[L020]: 'transition' has no effect without hidden state
+   --> /event_null_args.va:30:19
+   |
+30 |         V(out) <+ transition(state, 0.0, 10n);
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ replaced by its first argument
+   |
+   = help: compile with -s to enable hidden state; the simulator must support it too
+   = hidden_state_operator is set to warn by default
+

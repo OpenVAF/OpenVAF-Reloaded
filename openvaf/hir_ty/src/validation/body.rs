@@ -954,6 +954,7 @@ impl ExprValidator<'_, '_> {
             _ => false,
         };
         if needs_hidden_state
+            && signature.is_some()
             && self.parent.ctx.allow_analog_operator()
             && !self.parent.db.full_semantics()
         {
