@@ -14,5 +14,5 @@ doctest = false
 target = { version = "0.0.0", path = "../target" }
 anyhow = "1"
 camino = "1.1.4"
-cc = "1.0.79"
+cc = "1.7"
 stdx = { version = "0.0.0", path = "../../lib/stdx" }
