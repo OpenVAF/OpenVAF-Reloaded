@@ -12,107 +12,216 @@ use crate::item_tree::ndatable::NDATable;
 use crate::item_tree::ItemTree;
 use crate::nameres::{DefMap, ScopeOrigin};
 use crate::{
-    AliasParamId, AliasParamLoc, BlockId, BlockLoc, BranchId, BranchLoc, DefWithBodyId,
-    DisciplineAttrId, DisciplineAttrLoc, DisciplineId, DisciplineLoc, EventId, EventLoc,
-    FunctionArgId, FunctionArgLoc, FunctionId, FunctionLoc, InstantiationId, InstantiationLoc,
-    ModuleId, ModuleLoc, NatureAttrId, NatureAttrLoc, NatureId, NatureLoc, NodeId, NodeLoc,
-    ParamId, ParamLoc, VarId, VarLoc,
+    AliasParamId, BlockId, BranchId, DefWithBodyId, DisciplineId, FunctionId, ModuleId, NatureId,
+    NodeId, ParamId, VarId,
 };
 
-#[salsa::query_group(InternDatabase)]
-pub trait InternDB: BaseDB {
-    #[salsa::interned]
-    fn intern_module(&self, loc: ModuleLoc) -> ModuleId;
-    #[salsa::interned]
-    fn intern_param(&self, loc: ParamLoc) -> ParamId;
-    #[salsa::interned]
-    fn intern_var(&self, loc: VarLoc) -> VarId;
-    #[salsa::interned]
-    fn intern_nature(&self, loc: NatureLoc) -> NatureId;
-    #[salsa::interned]
-    fn intern_discipline(&self, loc: DisciplineLoc) -> DisciplineId;
-    #[salsa::interned]
-    fn intern_block(&self, loc: BlockLoc) -> BlockId;
-    #[salsa::interned]
-    fn intern_branch(&self, loc: BranchLoc) -> BranchId;
-    #[salsa::interned]
-    fn intern_event(&self, loc: EventLoc) -> EventId;
-    #[salsa::interned]
-    fn intern_function(&self, loc: FunctionLoc) -> FunctionId;
-    #[salsa::interned]
-    fn intern_nature_attr(&self, loc: NatureAttrLoc) -> NatureAttrId;
-    #[salsa::interned]
-    fn intern_discipline_attr(&self, loc: DisciplineAttrLoc) -> DisciplineAttrId;
-    #[salsa::interned]
-    fn intern_node(&self, loc: NodeLoc) -> NodeId;
-    #[salsa::interned]
-    fn intern_function_arg(&self, loc: FunctionArgLoc) -> FunctionArgId;
-    #[salsa::interned]
-    fn intern_alias_param(&self, loc: AliasParamLoc) -> AliasParamId;
-    #[salsa::interned]
-    fn intern_instantiation(&self, loc: InstantiationLoc) -> InstantiationId;
+#[salsa::db]
+pub trait HirDefDB: BaseDB + Upcast<dyn BaseDB> {
+    fn as_hir_def_db(&self) -> &dyn HirDefDB;
+    fn interners(&self) -> &crate::Interners;
+
+    fn nda_table(&self, root_file: FileId) -> Arc<NDATable> {
+        let db = self.as_hir_def_db();
+        nda_table_query(db, RootInput::new(db, root_file))
+    }
+
+    fn item_tree(&self, root_file: FileId) -> Arc<ItemTree> {
+        let db = self.as_hir_def_db();
+        item_tree_query(db, RootInput::new(db, root_file))
+    }
+
+    fn def_map(&self, root_file: FileId) -> Arc<DefMap> {
+        let db = self.as_hir_def_db();
+        def_map_query(db, RootInput::new(db, root_file))
+    }
+
+    fn block_def_map(&self, block: BlockId) -> Option<Arc<DefMap>> {
+        let db = self.as_hir_def_db();
+        block_def_map_query(db, BlockInput::new(db, block))
+    }
+
+    fn function_def_map(&self, fun: FunctionId) -> Arc<DefMap> {
+        let db = self.as_hir_def_db();
+        function_def_map_query(db, FunctionInput::new(db, fun))
+    }
+
+    fn body_with_sourcemap(&self, id: DefWithBodyId) -> (Arc<Body>, Arc<BodySourceMap>) {
+        let db = self.as_hir_def_db();
+        body_with_sourcemap_query(db, BodyInput::new(db, id))
+    }
+
+    fn param_body_with_sourcemap(
+        &self,
+        id: ParamId,
+    ) -> (Arc<Body>, Arc<BodySourceMap>, ParamExprs) {
+        let db = self.as_hir_def_db();
+        param_body_with_sourcemap_query(db, ParamInput::new(db, id))
+    }
+
+    fn param_exprs(&self, id: ParamId) -> ParamExprs {
+        let db = self.as_hir_def_db();
+        param_exprs_query(db, ParamInput::new(db, id))
+    }
+
+    fn body(&self, id: DefWithBodyId) -> Arc<Body> {
+        let db = self.as_hir_def_db();
+        body_query(db, BodyInput::new(db, id))
+    }
+
+    fn body_source_map(&self, def: DefWithBodyId) -> Arc<BodySourceMap> {
+        let db = self.as_hir_def_db();
+        body_source_map(db, def)
+    }
+
+    fn discipline_data(&self, discipline: DisciplineId) -> Arc<DisciplineData> {
+        let db = self.as_hir_def_db();
+        discipline_data_query(db, DisciplineInput::new(db, discipline))
+    }
+
+    fn nature_data(&self, nature: NatureId) -> Arc<NatureData> {
+        let db = self.as_hir_def_db();
+        nature_data_query(db, NatureInput::new(db, nature))
+    }
+
+    fn var_data(&self, var: VarId) -> Arc<VarData> {
+        let db = self.as_hir_def_db();
+        var_data_query(db, VarInput::new(db, var))
+    }
+
+    fn param_data(&self, param: ParamId) -> Arc<ParamData> {
+        let db = self.as_hir_def_db();
+        param_data_query(db, ParamInput::new(db, param))
+    }
+
+    fn node_data(&self, node: NodeId) -> Arc<NodeData> {
+        let db = self.as_hir_def_db();
+        node_data_query(db, NodeInput::new(db, node))
+    }
+
+    fn branch_data(&self, node: BranchId) -> Arc<BranchData> {
+        let db = self.as_hir_def_db();
+        branch_data_query(db, BranchInput::new(db, node))
+    }
+
+    fn function_data(&self, node: FunctionId) -> Arc<FunctionData> {
+        let db = self.as_hir_def_db();
+        function_data_query(db, FunctionInput::new(db, node))
+    }
+
+    fn alias_data(&self, param: AliasParamId) -> Arc<AliasParamData> {
+        let db = self.as_hir_def_db();
+        alias_data_query(db, AliasParamInput::new(db, param))
+    }
+
+    fn module_data(&self, module: ModuleId) -> Arc<ModuleData> {
+        let db = self.as_hir_def_db();
+        module_data_query(db, ModuleInput::new(db, module))
+    }
+
+    fn find_module(&self, root_file: FileId) -> ModuleId {
+        let db = self.as_hir_def_db();
+        find_module(db, root_file)
+    }
 }
 
-#[salsa::query_group(HirDefDatabase)]
-pub trait HirDefDB: InternDB + Upcast<dyn BaseDB> {
-    #[salsa::invoke(NDATable::nda_table_query)]
-    fn nda_table(&self, root_file: FileId) -> Arc<NDATable>;
+#[salsa::tracked(returns(clone))]
+fn nda_table_query(db: &dyn HirDefDB, root_file: RootInput<'_>) -> Arc<NDATable> {
+    NDATable::nda_table_query(db, root_file.key(db))
+}
 
-    #[salsa::invoke(ItemTree::file_item_tree_query)]
-    fn item_tree(&self, root_file: FileId) -> Arc<ItemTree>;
+#[salsa::tracked(returns(clone))]
+fn item_tree_query(db: &dyn HirDefDB, root_file: RootInput<'_>) -> Arc<ItemTree> {
+    ItemTree::file_item_tree_query(db, root_file.key(db))
+}
 
-    #[salsa::invoke(DefMap::def_map_query)]
-    fn def_map(&self, root_file: FileId) -> Arc<DefMap>;
+#[salsa::tracked(returns(clone))]
+fn def_map_query(db: &dyn HirDefDB, root_file: RootInput<'_>) -> Arc<DefMap> {
+    DefMap::def_map_query(db, root_file.key(db))
+}
 
-    #[salsa::invoke(DefMap::block_def_map_query)]
-    fn block_def_map(&self, block: BlockId) -> Option<Arc<DefMap>>;
+#[salsa::tracked(returns(clone))]
+fn block_def_map_query(db: &dyn HirDefDB, block: BlockInput<'_>) -> Option<Arc<DefMap>> {
+    DefMap::block_def_map_query(db, block.key(db))
+}
 
-    #[salsa::invoke(DefMap::function_def_map_query)]
-    fn function_def_map(&self, fun: FunctionId) -> Arc<DefMap>;
+#[salsa::tracked(returns(clone))]
+fn function_def_map_query(db: &dyn HirDefDB, fun: FunctionInput<'_>) -> Arc<DefMap> {
+    DefMap::function_def_map_query(db, fun.key(db))
+}
 
-    #[salsa::invoke(Body::body_with_sourcemap_query)]
-    fn body_with_sourcemap(&self, id: DefWithBodyId) -> (Arc<Body>, Arc<BodySourceMap>);
+#[salsa::tracked(returns(clone))]
+fn body_with_sourcemap_query(
+    db: &dyn HirDefDB,
+    id: BodyInput<'_>,
+) -> (Arc<Body>, Arc<BodySourceMap>) {
+    Body::body_with_sourcemap_query(db, id.key(db))
+}
 
-    #[salsa::invoke(Body::param_body_with_sourcemap_query)]
-    fn param_body_with_sourcemap(&self, id: ParamId)
-        -> (Arc<Body>, Arc<BodySourceMap>, ParamExprs);
+#[salsa::tracked(returns(clone))]
+fn param_body_with_sourcemap_query(
+    db: &dyn HirDefDB,
+    id: ParamInput<'_>,
+) -> (Arc<Body>, Arc<BodySourceMap>, ParamExprs) {
+    Body::param_body_with_sourcemap_query(db, id.key(db))
+}
 
-    fn param_exprs(&self, id: ParamId) -> ParamExprs;
+#[salsa::tracked(returns(clone))]
+fn param_exprs_query(db: &dyn HirDefDB, id: ParamInput<'_>) -> ParamExprs {
+    param_exprs(db, id.key(db))
+}
 
-    fn body(&self, id: DefWithBodyId) -> Arc<Body>;
+#[salsa::tracked(returns(clone))]
+fn body_query(db: &dyn HirDefDB, id: BodyInput<'_>) -> Arc<Body> {
+    body(db, id.key(db))
+}
 
-    #[salsa::transparent]
-    fn body_source_map(&self, def: DefWithBodyId) -> Arc<BodySourceMap>;
+#[salsa::tracked(returns(clone))]
+fn discipline_data_query(
+    db: &dyn HirDefDB,
+    discipline: DisciplineInput<'_>,
+) -> Arc<DisciplineData> {
+    DisciplineData::discipline_data_query(db, discipline.key(db))
+}
 
-    #[salsa::invoke(DisciplineData::discipline_data_query)]
-    fn discipline_data(&self, discipline: DisciplineId) -> Arc<DisciplineData>;
+#[salsa::tracked(returns(clone))]
+fn nature_data_query(db: &dyn HirDefDB, nature: NatureInput<'_>) -> Arc<NatureData> {
+    NatureData::nature_data_query(db, nature.key(db))
+}
 
-    #[salsa::invoke(NatureData::nature_data_query)]
-    fn nature_data(&self, nature: NatureId) -> Arc<NatureData>;
+#[salsa::tracked(returns(clone))]
+fn var_data_query(db: &dyn HirDefDB, var: VarInput<'_>) -> Arc<VarData> {
+    VarData::var_data_query(db, var.key(db))
+}
 
-    #[salsa::invoke(VarData::var_data_query)]
-    fn var_data(&self, var: VarId) -> Arc<VarData>;
+#[salsa::tracked(returns(clone))]
+fn param_data_query(db: &dyn HirDefDB, param: ParamInput<'_>) -> Arc<ParamData> {
+    ParamData::param_data_query(db, param.key(db))
+}
 
-    #[salsa::invoke(ParamData::param_data_query)]
-    fn param_data(&self, param: ParamId) -> Arc<ParamData>;
+#[salsa::tracked(returns(clone))]
+fn node_data_query(db: &dyn HirDefDB, node: NodeInput<'_>) -> Arc<NodeData> {
+    NodeData::node_data_query(db, node.key(db))
+}
 
-    #[salsa::invoke(NodeData::node_data_query)]
-    fn node_data(&self, node: NodeId) -> Arc<NodeData>;
+#[salsa::tracked(returns(clone))]
+fn branch_data_query(db: &dyn HirDefDB, node: BranchInput<'_>) -> Arc<BranchData> {
+    BranchData::branch_data_query(db, node.key(db))
+}
 
-    #[salsa::invoke(BranchData::branch_data_query)]
-    fn branch_data(&self, node: BranchId) -> Arc<BranchData>;
+#[salsa::tracked(returns(clone))]
+fn function_data_query(db: &dyn HirDefDB, node: FunctionInput<'_>) -> Arc<FunctionData> {
+    FunctionData::function_data_query(db, node.key(db))
+}
 
-    #[salsa::invoke(FunctionData::function_data_query)]
-    fn function_data(&self, node: FunctionId) -> Arc<FunctionData>;
+#[salsa::tracked(returns(clone))]
+fn alias_data_query(db: &dyn HirDefDB, param: AliasParamInput<'_>) -> Arc<AliasParamData> {
+    AliasParamData::alias_data_query(db, param.key(db))
+}
 
-    #[salsa::invoke(AliasParamData::alias_data_query)]
-    fn alias_data(&self, param: AliasParamId) -> Arc<AliasParamData>;
-
-    #[salsa::invoke(ModuleData::module_data_query)]
-    fn module_data(&self, module: ModuleId) -> Arc<ModuleData>;
-
-    #[salsa::transparent]
-    fn find_module(&self, root_file: FileId) -> ModuleId;
+#[salsa::tracked(returns(clone))]
+fn module_data_query(db: &dyn HirDefDB, module: ModuleInput<'_>) -> Arc<ModuleData> {
+    ModuleData::module_data_query(db, module.key(db))
 }
 
 fn body_source_map(db: &dyn HirDefDB, def: DefWithBodyId) -> Arc<BodySourceMap> {
@@ -142,3 +251,29 @@ pub fn find_module(db: &dyn HirDefDB, root_file: FileId) -> ModuleId {
         })
         .expect("No Module found")
 }
+
+// These handles borrow Salsa storage only while a query is active. The
+// underlying HIR ids remain plain values in owned syntax and MIR structures.
+macro_rules! query_key {
+    ($vis:vis $name:ident, $ty:ty) => {
+        #[salsa::interned]
+        $vis struct $name<'db> {
+            #[returns(copy)]
+            $vis key: $ty,
+        }
+    };
+}
+
+query_key!(RootInput, FileId);
+query_key!(pub BodyInput, DefWithBodyId);
+query_key!(pub NatureAttrInput, crate::NatureAttrId);
+query_key!(BlockInput, BlockId);
+query_key!(FunctionInput, FunctionId);
+query_key!(ParamInput, ParamId);
+query_key!(pub DisciplineInput, DisciplineId);
+query_key!(NatureInput, NatureId);
+query_key!(VarInput, VarId);
+query_key!(NodeInput, NodeId);
+query_key!(pub BranchInput, BranchId);
+query_key!(pub AliasParamInput, AliasParamId);
+query_key!(ModuleInput, ModuleId);

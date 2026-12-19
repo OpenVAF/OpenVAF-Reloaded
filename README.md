@@ -76,6 +76,8 @@ Options for `openvaf-r` go in `args`. For example `args: [-E, warnings]` turns w
 
 # Building OpenVAF-reloaded
 
+Building the compiler requires Rust 1.95 or newer for Salsa 0.29.
+
 ## LLVM Version Support
 
 OpenVAF-reloaded supports multiple LLVM versions from 18 to 23. You can choose which version to use at build time via Cargo features:

@@ -13,77 +13,188 @@ use line_index::{Line, LineIndex};
 pub use lint_attrs::{AttrDiagnostic, LintAttrTree, LintAttrs};
 use lints::{Lint, LintData, LintLevel, LintRegistry};
 use parking_lot::RwLock;
-use salsa::Durability;
+use salsa::Setter;
 use syntax::sourcemap::SourceMap;
 use syntax::{Parse, Preprocess, SourceFile, SourceProvider, TextRange, TextSize};
 use typed_index_collections::{TiSlice, TiVec};
 pub use vfs::{AbsPathBuf, FileId, FileReadError, Vfs, VfsEntry, VfsPath};
 
-pub trait VfsStorage {
-    fn vfs(&self) -> &RwLock<Vfs>;
+/// VFS ids are local to a compilation. Share their input handles with all
+/// worker databases, including files discovered lazily during preprocessing.
+#[derive(Default)]
+pub struct FileInputs(RwLock<std::collections::HashMap<FileId, FileInput>>);
+
+#[salsa::input]
+struct FileInput {
+    #[returns(copy)]
+    file: FileId,
+    // The VFS owns the bytes. A new revision invalidates only readers of this file.
+    #[returns(copy)]
+    revision: u64,
+    #[returns(clone)]
+    include_dirs: Arc<[VfsPath]>,
+    #[returns(clone)]
+    macro_flags: Arc<[Arc<str>]>,
+    #[returns(clone)]
+    overrides: Option<Arc<TiSlice<Lint, Option<LintLevel>>>>,
 }
 
-#[salsa::query_group(BaseDatabase)]
+impl FileInputs {
+    fn get(&self, db: &dyn BaseDB, file: FileId) -> FileInput {
+        if let Some(input) = self.0.read().get(&file) {
+            return *input;
+        }
+        *self
+            .0
+            .write()
+            .entry(file)
+            .or_insert_with(|| FileInput::new(db, file, 0, Arc::from([]), Arc::from([]), None))
+    }
+}
+
+#[salsa::input(singleton)]
+struct PluginLints {
+    #[returns(copy)]
+    data: &'static [LintData],
+}
+
+pub trait VfsStorage {
+    fn vfs(&self) -> &RwLock<Vfs>;
+    fn file_inputs(&self) -> &FileInputs;
+}
+
+#[salsa::db]
+impl<T: VfsStorage + salsa::Database> BaseDB for T {
+    fn as_base_db(&self) -> &dyn BaseDB {
+        self
+    }
+    fn as_base_db_mut(&mut self) -> &mut dyn BaseDB {
+        self
+    }
+}
+
+#[salsa::db]
 pub trait BaseDB: VfsStorage + salsa::Database {
-    #[salsa::input]
-    fn plugin_lints(&self) -> &'static [LintData];
-    #[salsa::input]
-    fn global_lint_overwrites(&self, root_file: FileId) -> Arc<TiSlice<Lint, Option<LintLevel>>>;
+    fn as_base_db(&self) -> &dyn BaseDB;
+    fn as_base_db_mut(&mut self) -> &mut dyn BaseDB;
 
-    #[salsa::input]
-    fn include_dirs(&self, root_file: FileId) -> Arc<[VfsPath]>;
-    #[salsa::input]
-    fn macro_flags(&self, file_root: FileId) -> Arc<[Arc<str>]>;
+    fn plugin_lints(&self) -> &'static [LintData] {
+        PluginLints::get(self.as_base_db()).data(self.as_base_db())
+    }
 
-    fn parse(&self, root_file: FileId) -> Parse<SourceFile>;
-    fn preprocess(&self, root_file: FileId) -> Preprocess;
-    #[salsa::transparent]
-    fn sourcemap(&self, root_file: FileId) -> Arc<SourceMap>;
+    fn set_plugin_lints(&mut self, data: &'static [LintData]) {
+        let db = self.as_base_db_mut();
+        if let Some(input) = PluginLints::try_get(db) {
+            input.set_data(db).to(data);
+        } else {
+            PluginLints::new(db, data);
+        }
+    }
+
+    fn global_lint_overwrites(&self, file: FileId) -> Arc<TiSlice<Lint, Option<LintLevel>>> {
+        let db = self.as_base_db();
+        self.file_inputs().get(db, file).overrides(db).expect("missing root lint settings")
+    }
+
+    fn set_global_lint_overwrites(
+        &mut self,
+        file: FileId,
+        value: Arc<TiSlice<Lint, Option<LintLevel>>>,
+    ) {
+        let db = self.as_base_db_mut();
+        db.file_inputs().get(db, file).set_overrides(db).to(Some(value));
+    }
+
+    fn include_dirs(&self, file: FileId) -> Arc<[VfsPath]> {
+        let db = self.as_base_db();
+        self.file_inputs().get(db, file).include_dirs(db)
+    }
+    fn set_include_dirs(&mut self, file: FileId, value: Arc<[VfsPath]>) {
+        let db = self.as_base_db_mut();
+        db.file_inputs().get(db, file).set_include_dirs(db).to(value);
+    }
+
+    fn macro_flags(&self, file: FileId) -> Arc<[Arc<str>]> {
+        let db = self.as_base_db();
+        self.file_inputs().get(db, file).macro_flags(db)
+    }
+    fn set_macro_flags(&mut self, file: FileId, value: Arc<[Arc<str>]>) {
+        let db = self.as_base_db_mut();
+        db.file_inputs().get(db, file).set_macro_flags(db).to(value);
+    }
+    fn parse(&self, root_file: FileId) -> Parse<SourceFile> {
+        let db = self.as_base_db();
+        parse(db, db.file_inputs().get(db, root_file))
+    }
+    fn preprocess(&self, root_file: FileId) -> Preprocess {
+        let db = self.as_base_db();
+        preprocess(db, db.file_inputs().get(db, root_file))
+    }
+    fn sourcemap(&self, root_file: FileId) -> Arc<SourceMap> {
+        sourcemap(self.as_base_db(), root_file)
+    }
 
     /// Returns the line index of a file
-    fn line_index(&self, file_id: FileId) -> Arc<LineIndex>;
+    fn line_index(&self, file_id: FileId) -> Arc<LineIndex> {
+        let db = self.as_base_db();
+        line_index_query(db, db.file_inputs().get(db, file_id))
+    }
 
-    // #[salsa::transparent]
-    // fn line_col(&self, span: FileSpan) -> LineCol;
+    fn line(&self, pos: TextSize, file: FileId) -> Line {
+        line(self.as_base_db(), pos, file)
+    }
 
-    #[salsa::transparent]
-    fn line(&self, pos: TextSize, file: FileId) -> Line;
+    fn line_range(&self, line: Line, file: FileId) -> TextRange {
+        line_range(self.as_base_db(), line, file)
+    }
 
-    #[salsa::transparent]
-    fn line_range(&self, line: Line, file: FileId) -> TextRange;
+    fn file_text(&self, file: FileId) -> Result<Arc<str>, FileReadError> {
+        let db = self.as_base_db();
+        file_text(db, db.file_inputs().get(db, file))
+    }
 
-    fn file_text(&self, file: FileId) -> Result<Arc<str>, FileReadError>;
+    fn file_path(&self, file: FileId) -> VfsPath {
+        file_path(self.as_base_db(), file)
+    }
 
-    #[salsa::transparent]
-    fn file_path(&self, file: FileId) -> VfsPath;
+    fn file_id(&self, path: VfsPath) -> FileId {
+        file_id(self.as_base_db(), path)
+    }
 
-    #[salsa::transparent]
-    fn file_id(&self, path: VfsPath) -> FileId;
+    fn lint_registry(&self) -> Arc<LintRegistry> {
+        lint_registry(self.as_base_db())
+    }
 
-    #[salsa::invoke(LintRegistry::new)]
-    fn lint_registry(&self) -> Arc<LintRegistry>;
+    fn lint(&self, name: &str) -> Option<Lint> {
+        lint(self.as_base_db(), name)
+    }
 
-    #[salsa::transparent]
-    fn lint(&self, name: &str) -> Option<Lint>;
+    fn lint_data(&self, lint: Lint) -> LintData {
+        lint_data(self.as_base_db(), lint)
+    }
 
-    #[salsa::transparent]
-    fn lint_data(&self, lint: Lint) -> LintData;
-
-    #[salsa::transparent]
     fn lint_lvl(
         &self,
         lint: Lint,
         root_file: FileId,
         sctx: Option<ErasedAstId>,
-    ) -> (LintLevel, bool);
+    ) -> (LintLevel, bool) {
+        lint_lvl(self.as_base_db(), lint, root_file, sctx)
+    }
 
-    #[salsa::transparent]
-    fn empty_global_lint_overwrites(&self) -> TiVec<Lint, Option<LintLevel>>;
+    fn empty_global_lint_overwrites(&self) -> TiVec<Lint, Option<LintLevel>> {
+        empty_global_lint_overwrites(self.as_base_db())
+    }
 
-    fn ast_id_map(&self, root_file: FileId) -> Arc<AstIdMap>;
+    fn ast_id_map(&self, root_file: FileId) -> Arc<AstIdMap> {
+        let db = self.as_base_db();
+        ast_id_map_query(db, db.file_inputs().get(db, root_file))
+    }
 
-    #[salsa::invoke(LintAttrTree::lint_attr_tree_query)]
-    fn lint_attr_tree(&self, root_file: FileId) -> Arc<LintAttrTree>;
+    fn lint_attr_tree(&self, root_file: FileId) -> Arc<LintAttrTree> {
+        let db = self.as_base_db();
+        lint_attr_tree(db, db.file_inputs().get(db, root_file))
+    }
 }
 
 fn lint(db: &dyn BaseDB, name: &str) -> Option<Lint> {
@@ -115,8 +226,10 @@ fn lint_lvl(
     (db.lint_data(lint).default_lvl, true)
 }
 
-#[inline]
-fn line_index(db: &dyn BaseDB, file_id: FileId) -> Arc<LineIndex> {
+#[salsa::tracked(returns(clone))]
+fn line_index_query(db: &dyn BaseDB, input: FileInput) -> Arc<LineIndex> {
+    let file_id = input.file(db);
+    input.revision(db);
     let vfs = db.vfs().read();
     let text = vfs.file_contents_unchecked(file_id);
     Arc::new(LineIndex::new(text))
@@ -140,22 +253,24 @@ fn empty_global_lint_overwrites(db: &dyn BaseDB) -> TiVec<Lint, Option<LintLevel
 //     db.line_index(span.file).line_col(span.range.start())
 // }
 
-fn parse(db: &dyn BaseDB, root_file: FileId) -> Parse<SourceFile> {
+#[salsa::tracked(returns(clone))]
+fn parse(db: &dyn BaseDB, input: FileInput) -> Parse<SourceFile> {
+    let root_file = input.file(db);
     SourceFile::parse(&db.as_src_provider(), root_file, &db.preprocess(root_file))
 }
 
-fn preprocess(db: &dyn BaseDB, root_file: FileId) -> Preprocess {
+#[salsa::tracked(returns(clone))]
+fn preprocess(db: &dyn BaseDB, input: FileInput) -> Preprocess {
+    let root_file = input.file(db);
     syntax::preprocess(&db.as_src_provider(), root_file)
 }
 
-// Update source files with
-// ReadQuery.in_db_mut(self).invalidate(path);
+#[salsa::tracked(returns(clone))]
+fn file_text(db: &dyn BaseDB, input: FileInput) -> Result<Arc<str>, FileReadError> {
+    let file = input.file(db);
+    input.revision(db);
 
-#[inline]
-fn file_text(db: &dyn BaseDB, file: FileId) -> Result<Arc<str>, FileReadError> {
-    db.salsa_runtime().report_synthetic_read(Durability::LOW);
     let vfs = db.vfs().read();
-    // TODO request file from FS
 
     match vfs.file_contents(file) {
         Ok(res) => Ok(res.into()),
@@ -223,27 +338,11 @@ impl SourceProvider for SourceProviderDelegate<'_> {
     }
 
     fn allocate_virtual_file(&self, path: &str, contents: Arc<str>) -> FileId {
-        let path = VfsPath::new_virtual_path(path.to_owned());
-        let file_id = self.0.vfs().write().ensure_file_id(path);
-        self.0.vfs().write().set_file_contents(file_id, contents.to_string().into());
-        // Ensure subsequent salsa `file_text` reads see the contents immediately.
-        // Preprocess already mutates VFS via `file_id` / includes; this matches that pattern.
-        file_id
+        // A later edit can give the same expansion site a different value
+        // (e.g. `__LINE__). Keep the text behind each memoized FileId immutable.
+        let path = format!("{path}/{contents}");
+        self.0.vfs().write().add_virt_file(&path, contents.to_string().into())
     }
-}
-
-#[macro_export]
-macro_rules! impl_intern_key {
-    ($name:ident) => {
-        impl ::salsa::InternKey for $name {
-            fn from_intern_id(v: ::salsa::InternId) -> Self {
-                $name(v)
-            }
-            fn as_intern_id(&self) -> ::salsa::InternId {
-                self.0
-            }
-        }
-    };
 }
 
 impl dyn BaseDB {
@@ -282,12 +381,26 @@ impl dyn BaseDB {
     }
 
     pub fn invalidate_file(&mut self, file: FileId) {
-        FileTextQuery.in_db_mut(self).invalidate(&file)
+        let input = self.file_inputs().get(self, file);
+        let revision = input.revision(self);
+        input.set_revision(self).to(revision + 1);
     }
 }
 
-fn ast_id_map(db: &dyn BaseDB, root_file: FileId) -> Arc<AstIdMap> {
+#[salsa::tracked(returns(clone))]
+fn ast_id_map_query(db: &dyn BaseDB, input: FileInput) -> Arc<AstIdMap> {
+    let root_file = input.file(db);
     let cst = db.parse(root_file).syntax_node();
     let ast_id_map = AstIdMap::from_source(&cst);
     Arc::new(ast_id_map)
+}
+
+#[salsa::tracked(returns(clone))]
+fn lint_registry(db: &dyn BaseDB) -> Arc<LintRegistry> {
+    LintRegistry::new(db)
+}
+
+#[salsa::tracked(returns(clone))]
+fn lint_attr_tree(db: &dyn BaseDB, input: FileInput) -> Arc<LintAttrTree> {
+    LintAttrTree::lint_attr_tree_query(db, input.file(db))
 }
