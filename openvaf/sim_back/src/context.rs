@@ -107,6 +107,9 @@ impl<'a> Context<'a> {
     ///   (the value from the previous evaluation is observable). The value may also
     ///   be observed indirectly in a later evaluation: once the `HiddenState`
     ///   parameter of a modified variable is live, its final value is live, too.
+    ///   The same holds for the state of slew(), last_crossing(), transition() and
+    ///   the random number generators: once their `HiddenState` parameter is live,
+    ///   the value stored for the next evaluation is live.
     ///
     /// The constant variables are found optimistically. Initially all variables are
     /// assumed to be constant and their `HiddenState` parameters are replaced by their
@@ -131,14 +134,25 @@ impl<'a> Context<'a> {
             | PlaceKind::IsVoltageSrc(_)
             | PlaceKind::BoundStep
             | PlaceKind::AbsDelayTime(_)
-            | PlaceKind::AbsDelayMax(_) => true,
+            | PlaceKind::AbsDelayMax(_)
+            // the simulator reads the arguments of a transition()
+            | PlaceKind::Transition(..) => true,
             PlaceKind::Var(var) => module.op_vars.contains_key(&var),
             _ => false,
         };
         let (probe, probe_intern) = MirBuilder::new(
             db,
             module.module,
-            &|kind| is_real_output(kind) || matches!(kind, PlaceKind::Var(_)),
+            &|kind| {
+                is_real_output(kind)
+                    || matches!(
+                        kind,
+                        PlaceKind::Var(_)
+                            | PlaceKind::SlewOutput(_)
+                            | PlaceKind::LastCrossingOutput(..)
+                            | PlaceKind::RandomOutput(_)
+                    )
+            },
             &mut module.op_vars.keys().copied(),
         )
         .with_equations()
@@ -218,9 +232,18 @@ impl<'a> Context<'a> {
             .collect();
 
         // The final value of a modified variable is the value of its
-        // HiddenState parameter in the next evaluation
+        // HiddenState parameter in the next evaluation. So is the value a
+        // builtin stores for the next evaluation.
+        let builtin_state = intern.params.iter().filter_map(|(kind, &param)| {
+            let ParamKind::HiddenState(key) = *kind else { return None };
+            if matches!(key, HiddenStateKey::Var(_)) {
+                return None;
+            }
+            let out = intern.outputs.get(&key.output())?.expand()?;
+            (out != param).then_some((param, out))
+        });
         let next_eval: AHashMap<Value, Value> =
-            modified.iter().map(|&(_, param, out)| (param, out)).collect();
+            modified.iter().map(|&(_, param, out)| (param, out)).chain(builtin_state).collect();
 
         // Keep only the real outputs and side effects alive
         output_values.clear();

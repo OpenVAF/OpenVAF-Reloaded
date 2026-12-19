@@ -85,7 +85,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let is_inf = self.body.as_literal(arg) == Some(&Literal::Inf);
         let arg_ = self.lower_expr(arg);
         match op {
-            UnaryOp::BitNegate => self.ctx.ins().ineg(arg_),
+            UnaryOp::BitNegate => self.ctx.ins().inot(arg_),
             UnaryOp::Not => self.ctx.ins().bnot(arg_),
             UnaryOp::Neg => {
                 // Special case INFINITY
@@ -1265,8 +1265,20 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// expression as a single-element array if it's neither — defensive, not expected to
     /// trigger given the type-level `ArrayAnyLength` requirement).
     fn lower_laplace_array_arg(&mut self, expr: ExprId) -> Vec<Value> {
+        // The coefficients are real numbers. An element is cast here if it is an integer:
+        // a vector of integers only (`{0, 1}`) is of an integer type as a whole, and the
+        // cast of the whole vector is not part of its elements.
         if let Some(vars) = self.body.array_var_ref(expr) {
-            return vars.iter().map(|&var| self.ctx.read_variable(var)).collect();
+            return vars
+                .iter()
+                .map(|&var| {
+                    let val = self.ctx.read_variable(var);
+                    match var.ty(self.ctx.db) {
+                        Type::Integer => self.ctx.insert_cast(val, &Type::Integer, &Type::Real),
+                        _ => val,
+                    }
+                })
+                .collect();
         }
 
         self.array_coeffs(expr)
@@ -1333,33 +1345,73 @@ impl BodyLoweringCtx<'_, '_, '_> {
         re
     }
 
-    /// Builds a controllable-canonical-form state-space realization of `H(s) = num(s)/den(s)`
-    /// (both ascending-power coefficient lists, `den` non-empty) driven by `input`, and returns
-    /// the algebraic output value `y`.
+    /// Builds a realization of `H(s) = num(s)/den(s)` (both ascending-power coefficient lists,
+    /// `den` non-empty) driven by `input`, and returns the algebraic output value `y`.
+    ///
+    /// `num = quot * den + rem` with a remainder of a lower degree than `den`. The remainder
+    /// over `den` is realized in controllable canonical form. The quotient is a polynomial in
+    /// `s`, empty if `num` is of a lower degree than `den`: its constant is a direct
+    /// feedthrough, and every further power of `s` is one more unknown, the time derivative of
+    /// the one before it.
     fn laplace_state_space(&mut self, input: Value, num: &[Value], den: &[Value]) -> Value {
+        // Coefficients that are zero at compile time at the top of the denominator do not
+        // count for its degree: the highest coefficient is divided by. A denominator of
+        // literal zeros only is rejected by the validation; should one get here, its
+        // lowest coefficient is kept.
+        let den_len = den.iter().rposition(|&a| a != F_ZERO).map_or(1, |i| i + 1);
+        let den = &den[..den_len.min(den.len())];
+        assert!(!den.is_empty(), "laplace filter without denominator coefficients");
+
         let n = den.len() - 1;
         let a_n = den[n];
 
+        // Coefficients that are zero at compile time at the top of the numerator do not
+        // count for its degree: each of them would add a quotient term of zero, with an
+        // equation of its own for one more time derivative.
+        let num_len = num.iter().rposition(|&b| b != F_ZERO).map_or(0, |i| i + 1);
+        let num = &num[..num_len];
+
+        let mut rem = num.to_vec();
+        let mut quot = vec![F_ZERO; num.len().saturating_sub(n)];
+        for k in (0..quot.len()).rev() {
+            let q = self.ctx.ins().fdiv(rem[n + k], a_n);
+            quot[k] = q;
+            for i in 0..n {
+                let term = self.ctx.ins().fmul(q, den[i]);
+                rem[i + k] = self.ctx.ins().fsub(rem[i + k], term);
+            }
+        }
+        rem.truncate(n);
+
+        // y = quot(s) u + ...
+        let mut y = F_ZERO;
+        let mut derivative = input;
+        for (k, &q) in quot.iter().enumerate() {
+            if k > 0 {
+                // unknown - ddt(derivative) = 0
+                let idx = self.ctx.intern.implicit_equations.len() as u32;
+                let (eq, unknown) =
+                    self.ctx.implicit_equation(ImplicitEquationKind::LaplaceState(idx));
+                let react = self.ctx.ins().fneg(derivative);
+                self.ctx.def_resist_residual(unknown, eq);
+                self.ctx.def_react_residual(react, eq);
+                derivative = unknown;
+            }
+            let term = self.ctx.ins().fmul(q, derivative);
+            y = self.ctx.ins().fadd(y, term);
+        }
         if n == 0 {
-            // No dynamics: H(s) is a constant gain num[0]/den[0].
-            let b0 = num.first().copied().unwrap_or(F_ZERO);
-            let gain = self.ctx.ins().fdiv(b0, a_n);
-            return self.ctx.ins().fmul(gain, input);
+            return y;
         }
 
         // Normalized (monic) denominator coefficients a_bar_i = den[i] / a_n, i in 0..n.
         let a_bar: Vec<Value> = (0..n).map(|i| self.ctx.ins().fdiv(den[i], a_n)).collect();
 
-        // Direct feedthrough d = num[n] / a_n, present only if num is exactly proper (deg == n).
-        let d = if num.len() == n + 1 { self.ctx.ins().fdiv(num[n], a_n) } else { F_ZERO };
-
-        // c_i = (b_i - d * den[i]) / a_n, i in 0..n, with b_i = num[i] (0 if out of range).
+        // c_i = rem[i] / a_n, i in 0..n (0 if out of range).
         let c: Vec<Value> = (0..n)
             .map(|i| {
-                let b_i = num.get(i).copied().unwrap_or(F_ZERO);
-                let d_a_i = self.ctx.ins().fmul(d, den[i]);
-                let numer = self.ctx.ins().fsub(b_i, d_a_i);
-                self.ctx.ins().fdiv(numer, a_n)
+                let r_i = rem.get(i).copied().unwrap_or(F_ZERO);
+                self.ctx.ins().fdiv(r_i, a_n)
             })
             .collect();
 
@@ -1389,14 +1441,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
             self.ctx.def_react_residual(states[i].1, eq);
         }
 
-        // y = sum_i c_i * x_i + d * u
-        let mut y = F_ZERO;
+        // y += sum_i c_i * x_i
         for i in 0..n {
             let term = self.ctx.ins().fmul(c[i], states[i].1);
             y = self.ctx.ins().fadd(y, term);
         }
-        let du = self.ctx.ins().fmul(d, input);
-        self.ctx.ins().fadd(y, du)
+        y
     }
 
     fn lower_integral(&mut self, kind: IdtKind, args: &[ExprId]) -> Value {
@@ -1482,6 +1532,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Expr::Array(elems) => elems
                 .iter()
                 .map(|&e| {
+                    if matches!(self.body.get_expr(e), Expr::Literal(Literal::Int(0))) {
+                        return F_ZERO;
+                    }
                     let v = self.lower_expr(e);
                     // `lower_expr` already applies any inference-inserted cast
                     // (`needs_cast`), so consult the *resolved* type here — using the

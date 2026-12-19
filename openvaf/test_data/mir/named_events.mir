@@ -26,10 +26,10 @@ function %(v16, v17, v18, v19) {
 
                                 block7:
                                     v22 = phi [v2, block5], [v1, block6]
-@0017                               br v22, block8, block9
+                                    br v22, block8, block9
 
                                 block8:
-                                    v34 = iadd v4, v5
+@0017                               v34 = iadd v4, v5
                                     jmp block10
 
                                 block9:
@@ -37,10 +37,10 @@ function %(v16, v17, v18, v19) {
 
                                 block10:
                                     v63 = phi [v34, block8], [v4, block9]
-@001c                               br v2, block11, block12
+                                    br v2, block11, block12
 
                                 block11:
-                                    v48 = iadd v4, v5
+@001c                               v48 = iadd v4, v5
                                     jmp block13
 
                                 block12:

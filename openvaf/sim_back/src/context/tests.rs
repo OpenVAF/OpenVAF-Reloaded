@@ -47,6 +47,7 @@ fn expected_hidden_state(module: &str) -> &'static [&'static str] {
         ],
         "hs_m1" | "hs_m2" | "hs_m3" | "hs_m4" | "hs_m5" | "hs_m6" => &[],
         "hs_ainit" => &["s_ainit_x"],
+        "hs_tran" => &["s_tran_td", "s_tran_tf", "s_tran_tr", "s_tran_x"],
         _ => unreachable!("unknown module {module}"),
     }
 }
@@ -87,7 +88,7 @@ fn hidden_state() {
         fs::read_to_string(openvaf_test_data("hidden_state").join("hidden_state.va")).unwrap();
     let db = CompilationDB::new_virtual(&src).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
-    assert_eq!(modules.len(), 8);
+    assert_eq!(modules.len(), 9);
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
@@ -106,4 +107,63 @@ fn hidden_state() {
         expected.sort();
         assert_eq!(found, expected, "hidden state of module {name}");
     }
+}
+
+/// A source location is recorded for the instruction that was made at it. One that the
+/// SSA construction inserts where two values of a variable meet has none: no expression
+/// of the module made it.
+///
+/// The code generation reads the sign of the location: a derivative has the negative of
+/// the location of the instruction that it is the derivative of, and is compiled with
+/// fast-math flags. The locations were shifted by one instruction for every phi that had
+/// been inserted, so a phi had the location of the instruction behind it and the last
+/// instructions of a module had none.
+#[test]
+fn source_locations_stay_with_their_instructions() {
+    let src = r#"`include "disciplines.vams"
+module locations(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p = 1.0;
+    real x, y;
+    integer i;
+    analog begin
+        if (V(a, b) > 0.0)
+            x = p;
+        else
+            x = 2.0 * p;
+        y = 0.0;
+        for (i = 0; i < 3; i = i + 1)
+            y = y + x;
+        I(a, b) <+ exp(y * V(a, b));
+    end
+endmodule
+"#;
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    let mut literals = Rodeo::new();
+    let context = Context::new(&db, &mut literals, &modules[0], &[], false);
+    let func = &context.func;
+
+    let mut phis = 0;
+    let mut exps = 0;
+    for block in func.layout.blocks() {
+        for inst in func.layout.block_insts(block) {
+            let loc = func.srclocs.get(inst).copied().unwrap_or_default();
+            match func.dfg.insts[inst] {
+                mir::InstructionData::PhiNode(_) => {
+                    phis += 1;
+                    assert!(loc.is_default(), "a phi with the source location {loc}");
+                }
+                mir::InstructionData::Unary { opcode: mir::Opcode::Exp, .. } => {
+                    exps += 1;
+                    assert!(!loc.is_default(), "exp without a source location");
+                }
+                _ => (),
+            }
+        }
+    }
+    // x behind the condition, and i and y in the loop
+    assert!(phis >= 3, "{phis} phis");
+    assert_eq!(exps, 1);
 }
