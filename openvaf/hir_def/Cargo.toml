@@ -15,6 +15,7 @@ maintenance = { status = "actively-developed" }
 doctest = false
 
 [dependencies]
+parking_lot = "0.12"
 
 basedb = { version = "0.0.0", path = "../basedb" }
 syntax = { version = "0.0.0", path = "../syntax" }
@@ -37,7 +38,6 @@ indexmap = "2.0"
 [dev-dependencies]
 expect-test = "1.4"
 mini_harness = { version = "0.0.1", path = "../../lib/mini_harness" }
-parking_lot = "0.12"
 
 [[test]]
 name = "data_tests"

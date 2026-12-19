@@ -219,7 +219,7 @@ input through; see `Verilog-A.md` for the upstream feature and simulator require
 
 - The project uses workspace resolver version 2
 - LLVM is selected through the `llvm18` to `llvm23` Cargo features; there is no default LLVM feature
-- Custom salsa fork: `git = 'https://github.com/pascalkuthe/salsa'`
+- Upstream Salsa 0.29 requires Rust 1.95 or newer. After editing VFS files, call `apply_vfs_changes` before querying again.
 - Rust edition: 2021, minimum version varies by crate
 - Release builds use `lto = "off"` and `incremental = true` for faster iteration
 - Optimized profile (`opt`) available with full LTO for production builds

@@ -2,17 +2,19 @@ use std::path::Path;
 
 use basedb::diagnostics::sink::Buffer;
 use basedb::diagnostics::{ConsoleSink, DiagnosticSink};
-use basedb::{AbsPathBuf, BaseDB, BaseDatabase, FileId, Vfs, VfsEntry, VfsPath, VfsStorage};
+use basedb::{AbsPathBuf, BaseDB, FileId, FileInputs, Vfs, VfsEntry, VfsPath, VfsStorage};
 use expect_test::expect_file;
-use hir_def::db::{HirDefDB, HirDefDatabase, InternDatabase};
+use hir_def::db::HirDefDB;
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem, ScopeOrigin};
 use hir_def::{DefWithBodyId, ModuleBodyKind};
 use mini_harness::{harness, Result};
 use parking_lot::RwLock;
 use stdx::{ignore_dev_tests, ignore_never, is_va_file, openvaf_test_data, project_root, Upcast};
 
-#[salsa::database(BaseDatabase, InternDatabase, HirDefDatabase)]
+#[salsa::db]
 pub struct TestDataBase {
+    interners: hir_def::Interners,
+    inputs: FileInputs,
     storage: salsa::Storage<TestDataBase>,
     vfs: Option<RwLock<Vfs>>,
     root_file: Option<FileId>,
@@ -20,7 +22,13 @@ pub struct TestDataBase {
 
 impl TestDataBase {
     pub fn new(root_file_path: VfsPath, root_file: VfsEntry) -> Self {
-        let mut res = Self { storage: salsa::Storage::default(), vfs: None, root_file: None };
+        let mut res = Self {
+            interners: Default::default(),
+            inputs: Default::default(),
+            storage: salsa::Storage::default(),
+            vfs: None,
+            root_file: None,
+        };
         let vfs = RwLock::new(Vfs::default());
         let db: &mut dyn BaseDB = &mut res;
         let root_file = db.setup_test_db(root_file_path, root_file, &mut vfs.write());
@@ -78,8 +86,12 @@ impl TestDataBase {
 }
 
 /// This impl tells salsa where to find the salsa runtime.
+#[salsa::db]
 impl salsa::Database for TestDataBase {}
 impl VfsStorage for TestDataBase {
+    fn file_inputs(&self) -> &FileInputs {
+        &self.inputs
+    }
     fn vfs(&self) -> &RwLock<Vfs> {
         self.vfs()
     }
@@ -141,4 +153,14 @@ harness! {
     Test::from_dir_filtered("body", &body_test, &is_va_file, &ignore_never, &openvaf_test_data("body")),
     Test::from_dir_filtered("item_tree", &item_tree_test, &is_va_file, &ignore_never, &openvaf_test_data("item_tree")),
     Test::from_dir_filtered("def_map", &def_map_test, &is_va_file, &ignore_never, &openvaf_test_data("item_tree"))
+}
+
+#[salsa::db]
+impl HirDefDB for TestDataBase {
+    fn as_hir_def_db(&self) -> &dyn HirDefDB {
+        self
+    }
+    fn interners(&self) -> &hir_def::Interners {
+        &self.interners
+    }
 }

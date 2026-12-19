@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use basedb::diagnostics::{ConsoleSink, DiagnosticSink};
-use basedb::{BaseDB, BaseDatabase, VfsPath, VfsStorage};
+use basedb::{BaseDB, FileInputs, VfsPath, VfsStorage};
 use codespan_reporting::term::termcolor::Buffer;
 use expect_test::expect_file;
 use mini_harness::{harness, Result};
@@ -10,8 +10,9 @@ use stdx::{ignore_dev_tests, ignore_never, is_va_file, openvaf_test_data, projec
 use syntax::{Parse, SourceFile};
 use vfs::{AbsPathBuf, FileId, Vfs, VfsEntry};
 
-#[salsa::database(BaseDatabase)]
+#[salsa::db]
 pub struct TestDataBase {
+    inputs: FileInputs,
     storage: salsa::Storage<TestDataBase>,
     vfs: Option<RwLock<Vfs>>,
     root_file: Option<FileId>,
@@ -19,7 +20,12 @@ pub struct TestDataBase {
 
 impl TestDataBase {
     pub fn new(root_file_path: VfsPath, root_file: VfsEntry) -> Self {
-        let mut res = Self { storage: salsa::Storage::default(), vfs: None, root_file: None };
+        let mut res = Self {
+            inputs: Default::default(),
+            storage: salsa::Storage::default(),
+            vfs: None,
+            root_file: None,
+        };
         let vfs = RwLock::new(Vfs::default());
         let db: &mut dyn BaseDB = &mut res;
         let root_file = db.setup_test_db(root_file_path, root_file, &mut vfs.write());
@@ -61,8 +67,12 @@ impl TestDataBase {
 }
 
 /// This impl tells salsa where to find the salsa runtime.
+#[salsa::db]
 impl salsa::Database for TestDataBase {}
 impl VfsStorage for TestDataBase {
+    fn file_inputs(&self) -> &FileInputs {
+        &self.inputs
+    }
     fn vfs(&self) -> &RwLock<Vfs> {
         self.vfs()
     }

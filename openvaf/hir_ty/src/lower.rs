@@ -85,15 +85,6 @@ impl NatureTy {
         })
     }
 
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    pub(crate) fn nature_info_recover(
-        db: &dyn HirTyDB,
-        _cycle: &salsa::Cycle,
-        nature: &NatureKey,
-    ) -> Arc<NatureTy> {
-        NatureTy::obtain(db, *nature, false)
-    }
-
     /// Natures are compatible if they have the same units
     pub fn compatible(db: &dyn HirTyDB, nature1: NatureId, nature2: NatureId) -> bool {
         nature1 == nature2

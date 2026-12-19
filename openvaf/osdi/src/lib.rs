@@ -29,7 +29,6 @@ use llvm_sys::target::{LLVMABISizeOfType, LLVMDisposeTargetData};
 use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::{CodegenCx, LLVMBackend};
 use ndatable::nda_arrays;
-use salsa::ParallelDatabase;
 use sim_back::{CompiledModule, ModuleInfo};
 use stdx::{impl_debug_display, impl_idx_from, unique_suffix};
 use target::spec::Target;
@@ -149,7 +148,7 @@ pub fn compile<'a>(
         })
         .collect();
 
-    let db = db.snapshot();
+    let db = db.clone();
 
     let main_file = dst.with_extension(format!("{unique}.o"));
 
@@ -158,7 +157,7 @@ pub fn compile<'a>(
     let irs = Arc::new(Mutex::new(HashMap::with_hasher(BuildHasherDefault::<FxHasher>::default())));
 
     // Build natures, disciplines, and attributes vectors, intern strings in Rodeo
-    let (natures_vec, disciplines_vec, attributes_vec) = nda_arrays(&*db, &mut literals);
+    let (natures_vec, disciplines_vec, attributes_vec) = nda_arrays(&db, &mut literals);
 
     rayon_core::scope(|scope| {
         let db = db;
@@ -167,7 +166,7 @@ pub fn compile<'a>(
         let paths = &paths;
 
         for (i, module) in osdi_modules.iter().enumerate() {
-            let _db = db.snapshot();
+            let _db = db.clone();
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
             scope.spawn(move |_| {
@@ -202,7 +201,7 @@ pub fn compile<'a>(
 
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
-            let _db = db.snapshot();
+            let _db = db.clone();
             scope.spawn(move |_| {
                 let name = format!("setup_model_{}", &module.sym);
                 let name1 = name.clone();
@@ -235,7 +234,7 @@ pub fn compile<'a>(
 
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
-            let _db = db.snapshot();
+            let _db = db.clone();
             scope.spawn(move |_| {
                 let name = format!("setup_instance_{}", &module.sym);
                 let name1 = name.clone();
@@ -270,7 +269,7 @@ pub fn compile<'a>(
 
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
-            let _db = db.snapshot();
+            let _db = db.clone();
             scope.spawn(move |_| {
                 let access = format!("eval_{}", &module.sym);
                 let name1 = access.clone();
