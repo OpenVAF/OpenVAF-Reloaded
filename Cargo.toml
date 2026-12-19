@@ -5,7 +5,7 @@ members = ["openvaf/*","melange/*", "verilogae/*", "xtask/", "lib/*", "sourcegen
 exclude = ["melange/examples", "verilogae/tests", "openvaf/test_data"]
 
 [workspace.dependencies]
-salsa = "0.17.0-pre.2"
+salsa = { version = "0.29", default-features = false, features = ["macros", "inventory"] }
 
 [profile.release]
 lto = "off"
@@ -43,8 +43,3 @@ list_pool.opt-level = 3
 mir.opt-level = 2
 mir_build.opt-level = 2
 mir_opt.opt-level = 2
-
-
-[patch.crates-io]
-salsa = { git = 'https://github.com/pascalkuthe/salsa'}
-

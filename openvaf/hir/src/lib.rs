@@ -32,7 +32,6 @@ use hir_ty::inference;
 pub use hir_ty::types::Signature;
 pub use hir_ty::validation::RandomForm;
 pub use rec_declarations::RecDeclarations;
-use salsa::InternKey;
 use smol_str::SmolStr;
 use syntax::ast;
 pub use syntax::name::Name;
@@ -136,7 +135,7 @@ impl Module {
     }
 
     pub fn uuid(self, _db: &CompilationDB) -> u32 {
-        self.id.as_intern_id().as_u32()
+        self.id.index()
     }
 
     fn lookup(self, db: &CompilationDB) -> ModuleLoc {

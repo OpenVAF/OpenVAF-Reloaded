@@ -28,7 +28,6 @@ use libloading::os::windows::Library;
 use linker::link;
 pub use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::LLVMBackend;
-use salsa::ParallelDatabase;
 use stdx::iter::zip;
 use stdx::pretty;
 use termcolor::ColorChoice::Auto;
@@ -166,7 +165,7 @@ fn build_model(
         rayon_core::scope(|s| {
             let db = db;
             for (spec, file) in zip(&info.functions, &object_files[1..]) {
-                let db_snap = db.snapshot();
+                let db_snap = db.clone();
                 s.spawn(|_| {
                     let db_snap = db_snap;
                     let (func, cfg) = spec.slice_mir(&func, &cfg, &intern);

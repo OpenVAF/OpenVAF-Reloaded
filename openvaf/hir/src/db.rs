@@ -6,18 +6,23 @@ use std::{fs, io};
 
 use anyhow::{bail, Result};
 use basedb::lints::{Lint, LintLevel};
-use basedb::{AbsPathBuf, BaseDB, BaseDatabase, FileId, Vfs, VfsPath, VfsStorage, STANDARD_FLAGS};
-use hir_def::db::{HirDefDB, HirDefDatabase, InternDatabase};
-use hir_ty::db::{HirTyDB, HirTyDatabase};
+use basedb::{AbsPathBuf, BaseDB, FileId, FileInputs, Vfs, VfsPath, VfsStorage, STANDARD_FLAGS};
+use hir_def::db::HirDefDB;
+use hir_ty::db::{HirTyDB, SemanticOptions};
 use parking_lot::RwLock;
-use salsa::ParallelDatabase;
+use salsa::Setter;
 use stdx::Upcast;
 use typed_index_collections::TiSlice;
 
 use crate::CompilationUnit;
 
-#[salsa::database(BaseDatabase, InternDatabase, HirDefDatabase, HirTyDatabase)]
+/// Clones share query storage, VFS inputs and HIR ids with codegen workers.
+/// Drop every worker clone before changing inputs through the owning database.
+#[salsa::db]
+#[derive(Clone)]
 pub struct CompilationDB {
+    interners: Arc<hir_def::Interners>,
+    inputs: Arc<FileInputs>,
     storage: salsa::Storage<CompilationDB>,
     vfs: Arc<RwLock<Vfs>>,
     root_file: FileId,
@@ -67,12 +72,12 @@ impl CompilationDB {
     /// Selects full Verilog-A semantics (`-s`, hidden state allowed) or a compact
     /// model (default). Validation depends on it.
     pub fn set_full_semantics_flag(&mut self, full: bool) {
-        self.set_full_semantics(full)
+        SemanticOptions::get(self).set_full_semantics(self).to(full);
     }
 
     /// Selects the IEEE 1364-2005 generator for `$random`/`$arandom` (`--ieee1364`).
     pub fn set_ieee1364_flag(&mut self, ieee1364: bool) {
-        self.set_ieee1364(ieee1364)
+        SemanticOptions::get(self).set_ieee1364(self).to(ieee1364);
     }
 
     /// `$random`/`$arandom` use the IEEE 1364-2005 generator
@@ -115,8 +120,13 @@ impl CompilationDB {
         let root_file = vfs.ensure_file_id(root_file);
         vfs.set_file_contents(root_file, contents.into());
 
-        let mut res =
-            Self { storage: salsa::Storage::default(), vfs: Arc::new(RwLock::new(vfs)), root_file };
+        let mut res = Self {
+            interners: Default::default(),
+            inputs: Default::default(),
+            storage: salsa::Storage::default(),
+            vfs: Arc::new(RwLock::new(vfs)),
+            root_file,
+        };
 
         let include_dirs: Result<Arc<[_]>> =
             once(Ok(VfsPath::new_virtual_path("/std".to_owned()))).chain(include_dirs).collect();
@@ -127,8 +137,7 @@ impl CompilationDB {
         res.set_macro_flags(root_file, macro_flags);
 
         res.set_plugin_lints(&[]);
-        res.set_full_semantics(false);
-        res.set_ieee1364(false);
+        SemanticOptions::new(&res, None, false, false);
         let mut overwrites = res.empty_global_lint_overwrites();
         let registry = res.lint_registry();
 
@@ -174,22 +183,24 @@ impl CompilationDB {
     }
 }
 
-impl ParallelDatabase for CompilationDB {
-    fn snapshot(&self) -> salsa::Snapshot<Self> {
-        let db = CompilationDB {
-            storage: self.storage.snapshot(),
-            vfs: self.vfs.clone(),
-            root_file: self.root_file,
-        };
-
-        salsa::Snapshot::new(db)
+/// This impl tells salsa where to find the salsa runtime.
+#[salsa::db]
+impl salsa::Database for CompilationDB {}
+impl VfsStorage for CompilationDB {
+    fn file_inputs(&self) -> &FileInputs {
+        &self.inputs
+    }
+    fn vfs(&self) -> &RwLock<Vfs> {
+        &self.vfs
     }
 }
 
-/// This impl tells salsa where to find the salsa runtime.
-impl salsa::Database for CompilationDB {}
-impl VfsStorage for CompilationDB {
-    fn vfs(&self) -> &RwLock<Vfs> {
-        &self.vfs
+#[salsa::db]
+impl HirDefDB for CompilationDB {
+    fn as_hir_def_db(&self) -> &dyn HirDefDB {
+        self
+    }
+    fn interners(&self) -> &hir_def::Interners {
+        &self.interners
     }
 }

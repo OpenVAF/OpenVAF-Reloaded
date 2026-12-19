@@ -14,12 +14,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use arena::Idx;
-pub use basedb::impl_intern_key;
+
 use basedb::{AstId, ErasedAstId, FileId};
 use item_tree::Node;
 use nameres::diagnostics::PathResolveError;
 use nameres::{DefMap, DefMapSource, ResolvedPath, ScopeDefItemKind};
-use stdx::{impl_debug_display, impl_from};
+use stdx::impl_from;
 use syntax::ast::{self, BlockStmt};
 use syntax::name::Name;
 use syntax::{AstNode, AstPtr};
@@ -178,27 +178,62 @@ impl<N: ItemTreeNode> Hash for ItemLoc<N> {
     }
 }
 
-macro_rules! impl_intern {
-    ($id:ident, $loc:ident, $intern:ident, $lookup:ident) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub struct $id(salsa::InternId);
-
-        impl_intern_key!($id);
-
-        impl Intern for $loc {
-            type ID = $id;
-            fn intern(self, db: &dyn db::HirDefDB) -> $id {
-                db.$intern(self)
-            }
+// HIR ids are also used as 32-bit MIR tags and in generated symbol names.
+// Keep their numbering dense per kind and independent of Salsa's allocation
+// order. Locations are immutable and append-only across revisions.
+macro_rules! define_interners {
+    ($($(#[$attr:meta])* $field:ident: $id:ident => $loc:ident),* $(,)?) => {
+        #[derive(Default)]
+        pub struct Interners {
+            $($field: parking_lot::RwLock<indexmap::IndexSet<$loc>>,)*
         }
 
-        impl Lookup for $id {
-            type Data = $loc;
-            fn lookup(&self, db: &dyn db::HirDefDB) -> $loc {
-                db.$lookup(*self)
+        $(
+            $(#[$attr])*
+            #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+            pub struct $id(u32);
+
+            impl Intern for $loc {
+                type ID = $id;
+                fn intern(self, db: &dyn HirDefDB) -> $id {
+                    let (index, _) = db.interners().$field.write().insert_full(self);
+                    $id(index.try_into().expect("too many HIR items"))
+                }
             }
-        }
+
+            impl Lookup for $id {
+                type Data = $loc;
+                fn lookup(&self, db: &dyn HirDefDB) -> $loc {
+                    db.interners().$field.read()[self.0 as usize]
+                }
+            }
+        )*
     };
+}
+
+define_interners! {
+    #[derive(Debug)] blocks: BlockId => BlockLoc,
+    #[derive(Debug)] modules: ModuleId => ModuleLoc,
+    #[derive(Debug)] disciplines: DisciplineId => DisciplineLoc,
+    #[derive(Debug)] natures: NatureId => NatureLoc,
+    #[derive(Debug)] branches: BranchId => BranchLoc,
+    #[derive(Debug)] instantiations: InstantiationId => InstantiationLoc,
+    #[derive(Debug)] events: EventId => EventLoc,
+    #[derive(Debug)] vars: VarId => VarLoc,
+    #[derive(Debug)] params: ParamId => ParamLoc,
+    #[derive(Debug)] alias_params: AliasParamId => AliasParamLoc,
+    #[derive(Debug)] functions: FunctionId => FunctionLoc,
+    #[derive(PartialOrd)] nodes: NodeId => NodeLoc,
+    #[derive(Debug)] function_args: FunctionArgId => FunctionArgLoc,
+    #[derive(Debug)] discipline_attrs: DisciplineAttrId => DisciplineAttrLoc,
+    #[derive(Debug)] nature_attrs: NatureAttrId => NatureAttrLoc,
+
+}
+
+impl ModuleId {
+    pub fn index(self) -> u32 {
+        self.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -217,10 +252,7 @@ impl BlockLoc {
     }
 }
 
-impl_intern!(BlockId, BlockLoc, intern_block, lookup_intern_block);
-
 pub type ModuleLoc = ItemLoc<Module>;
-impl_intern!(ModuleId, ModuleLoc, intern_module, lookup_intern_module);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisciplineLoc {
@@ -243,8 +275,6 @@ impl DisciplineLoc {
     }
 }
 
-impl_intern!(DisciplineId, DisciplineLoc, intern_discipline, lookup_intern_discipline);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NatureLoc {
     pub root_file: FileId,
@@ -266,39 +296,30 @@ impl NatureLoc {
     }
 }
 
-impl_intern!(NatureId, NatureLoc, intern_nature, lookup_intern_nature);
-
 pub type BranchLoc = ItemLoc<Branch>;
-impl_intern!(BranchId, BranchLoc, intern_branch, lookup_intern_branch);
 
 pub type InstantiationLoc = ItemLoc<Instantiation>;
-impl_intern!(InstantiationId, InstantiationLoc, intern_instantiation, lookup_intern_instantiation);
 pub type EventLoc = ItemLoc<Event>;
-impl_intern!(EventId, EventLoc, intern_event, lookup_intern_event);
 
 pub type VarLoc = ItemLoc<Var>;
-impl_intern!(VarId, VarLoc, intern_var, lookup_intern_var);
 
 impl From<u32> for VarId {
     fn from(val: u32) -> Self {
-        VarId(val.into())
+        VarId(val)
     }
 }
 
 impl From<VarId> for u32 {
     fn from(var: VarId) -> Self {
-        var.0.into()
+        var.0
     }
 }
 
 pub type ParamLoc = ItemLoc<Param>;
-impl_intern!(ParamId, ParamLoc, intern_param, lookup_intern_param);
 
 pub type AliasParamLoc = ItemLoc<AliasParam>;
-impl_intern!(AliasParamId, AliasParamLoc, intern_alias_param, lookup_intern_alias_param);
 
 pub type FunctionLoc = ItemLoc<Function>;
-impl_intern!(FunctionId, FunctionLoc, intern_function, lookup_intern_function);
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub struct NodeLoc {
@@ -308,26 +329,7 @@ pub struct NodeLoc {
 
 pub type LocalNodeId = Idx<Node>;
 
-#[derive(Clone, Copy, PartialEq, PartialOrd, Eq, Hash)]
-pub struct NodeId(salsa::InternId);
-
-impl_debug_display!(match NodeId{ NodeId(id) => "node{:?}", id;});
-
-impl_intern_key!(NodeId);
-
-impl Intern for NodeLoc {
-    type ID = NodeId;
-    fn intern(self, db: &dyn db::HirDefDB) -> NodeId {
-        db.intern_node(self)
-    }
-}
-
-impl Lookup for NodeId {
-    type Data = NodeLoc;
-    fn lookup(&self, db: &dyn db::HirDefDB) -> NodeLoc {
-        db.lookup_intern_node(*self)
-    }
-}
+stdx::impl_debug_display!(match NodeId{ NodeId(id) => "node{}", id;});
 
 impl NodeLoc {
     pub fn ast_id(self, db: &dyn HirDefDB) -> ErasedAstId {
@@ -373,8 +375,6 @@ impl FunctionArgLoc {
 
 pub type LocalFunctionArgId = Idx<item_tree::FunctionArg>;
 
-impl_intern!(FunctionArgId, FunctionArgLoc, intern_function_arg, lookup_intern_function_arg);
-
 pub type LocalDisciplineAttrId = Idx<data::DisciplineAttrData>;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
@@ -382,13 +382,6 @@ pub struct DisciplineAttrLoc {
     pub discipline: DisciplineId,
     pub id: LocalDisciplineAttrId,
 }
-
-impl_intern!(
-    DisciplineAttrId,
-    DisciplineAttrLoc,
-    intern_discipline_attr,
-    lookup_intern_discipline_attr
-);
 
 pub type LocalNatureAttrId = Idx<data::NatureAttrData>;
 
@@ -408,8 +401,6 @@ impl NatureAttrLoc {
         item_tree[id].ast_id()
     }
 }
-
-impl_intern!(NatureAttrId, NatureAttrLoc, intern_nature_attr, lookup_intern_nature_attr);
 
 /// Which behavioural body of a module is being lowered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
