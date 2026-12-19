@@ -19,6 +19,7 @@ mod display;
 mod jacobian_const;
 mod laplace;
 mod load;
+mod math;
 mod mock_sim;
 mod natures;
 mod random;
@@ -959,6 +960,134 @@ endmodule
     Ok(())
 }
 
+/// The time integral and its initial condition (Verilog-AMS 2023, 4.5.4).
+///
+/// A simulator may take the integral at the start of a transient from what the
+/// module stores (the reactive residual of the implicit equation) when it is
+/// evaluated for the initial condition. This must be the integral that the
+/// module continues with.
+fn idt_initial_condition_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module idt_test(in, rst, a, b);
+    inout in, rst, a, b;
+    electrical in, rst, a, b;
+    analog begin
+        I(a) <+ idt(V(in), 0.5);
+        I(b) <+ idt(V(in), 0.25, V(rst));
+    end
+endmodule
+"#;
+    const OUT: [&str; 2] = ["a", "b"];
+    const EQ: [&str; 2] = ["implicit_equation_0", "implicit_equation_1"];
+    const IC: [f64; 2] = [0.5, 0.25];
+    const INTEGRAND: f64 = 2.0;
+
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_idt_initial_condition_test.va");
+    std::fs::write(&root_file, SRC)?;
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        // the outputs and the residuals (resistive, reactive) of the two implicit equations
+        let mut eval = |flags: EvalFlags, unknowns: [f64; 2], rst: f64| {
+            sim.clear();
+            sim.set_voltage("in", INTEGRAND);
+            sim.set_voltage("rst", rst);
+            for k in 0..2 {
+                sim.set_voltage(OUT[k], 0.0);
+                sim.set_voltage(EQ[k], unknowns[k]);
+            }
+            let ret = instance.eval(&model, &mut sim, flags);
+            assert!(ret.is_empty(), "compact = {compact}: eval returned {ret:?}");
+            instance.load_dae(&model, &mut sim);
+            let out = [0, 1].map(|k| sim.read_residual(OUT[k]).0);
+            let eq = [0, 1].map(|k| sim.read_residual(EQ[k]));
+            let slope = [0, 1].map(|k| sim.read_jacobian(OUT[k], EQ[k]).0);
+            (out, eq, slope)
+        };
+        let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
+
+        // The initial condition: the equations are linear in the unknowns with a slope of one.
+        let (_, eq, _) = eval(EvalFlags::ANALYSIS_IC, [0.0; 2], 0.0);
+        let start = [0, 1].map(|k| -eq[k].0);
+        let (out, at_start, slope) = eval(EvalFlags::ANALYSIS_IC, start, 0.0);
+        for k in 0..2 {
+            assert!(close(at_start[k].0, 0.0), "compact = {compact}, {}: not solved", EQ[k]);
+            assert!(
+                close(out[k], IC[k]),
+                "compact = {compact}, {}: {} for the initial condition, expected {}",
+                OUT[k],
+                out[k],
+                IC[k]
+            );
+            assert!(close(slope[k], 1.0), "compact = {compact}, {}: slope {}", OUT[k], slope[k]);
+        }
+
+        // The integration starts from the integral stored for the initial condition, and
+        // the outputs follow the integral.
+        for advance in [0.0, 0.3, 1.7, -2.6] {
+            let unknowns = [0, 1].map(|k| start[k] + advance);
+            let (out, eq, slope) = eval(EvalFlags::empty(), unknowns, 0.0);
+            for k in 0..2 {
+                assert!(
+                    close(eq[k].0, -INTEGRAND),
+                    "compact = {compact}, {} advanced by {advance}: resistive residual {}, \
+                     expected the integrand",
+                    EQ[k],
+                    eq[k].0
+                );
+                assert!(
+                    close(eq[k].1, at_start[k].1 + advance),
+                    "compact = {compact}, {} advanced by {advance}: the stored integral is {}, \
+                     the initial condition stored {}",
+                    EQ[k],
+                    eq[k].1,
+                    at_start[k].1
+                );
+                assert!(
+                    close(out[k], IC[k] + advance),
+                    "compact = {compact}, {} advanced by {advance}: {}, expected {}",
+                    OUT[k],
+                    out[k],
+                    IC[k] + advance
+                );
+                assert!(
+                    close(slope[k], 1.0),
+                    "compact = {compact}, {}: slope {}",
+                    OUT[k],
+                    slope[k]
+                );
+            }
+        }
+
+        // A reset during the integration returns the output to the initial condition and
+        // seeds the next step from that same initial condition.
+        let advanced = [0, 1].map(|k| start[k] + 1.7);
+        let (_, eq, _) = eval(EvalFlags::empty(), advanced, 1.0);
+        let mut reset = advanced;
+        reset[1] -= eq[1].0;
+        let (out, in_reset, _) = eval(EvalFlags::empty(), reset, 1.0);
+        assert!(close(in_reset[1].0, 0.0), "compact = {compact}: the reset is not solved");
+        assert!(close(out[1], IC[1]), "compact = {compact}: {} during the reset", out[1]);
+        assert!(
+            in_reset[1].1 == IC[1],
+            "compact = {compact}: a reset during the integration stores {}",
+            in_reset[1].1
+        );
+    }
+    Ok(())
+}
+
 // Enhancement-3: vector ports. A 4-bit DAC with a bus port followed by a scalar port, in
 // non-ANSI and ANSI style. The OSDI terminals must be `d[0] d[1] d[2] d[3] out` (simulators
 // bind instance terminals by position) and the output must be computed from the right bits.
@@ -1018,6 +1147,62 @@ endmodule
         }
         assert_eq!(sim.read_jacobian("flow(out)", "out"), (-1.0, 0.0), "{style}");
         assert_eq!(sim.read_jacobian("out", "flow(out)"), (1.0, 0.0), "{style}");
+    }
+    Ok(())
+}
+
+// A string variable without an initial value starts as the empty string
+// (Verilog-AMS 2023, 3.3: "If an initial value is not specified in the
+// declaration, the variable is initialized to "", the empty string").
+fn string_variable_default_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module strvar_unset(a, b);
+    inout a, b;
+    electrical a, b;
+    string s;
+    real g;
+    analog begin
+        g = (s == "") ? 1.0 : 2.0;
+        I(a, b) <+ g * V(a, b);
+    end
+endmodule
+
+module strvar_later(a, b);
+    inout a, b;
+    electrical a, b;
+    string s;
+    real g;
+    analog begin
+        g = (s == "") ? 1.0 : 2.0;
+        s = "abc";
+        g = g + ((s == "abc") ? 10.0 : 20.0);
+        I(a, b) <+ g * V(a, b);
+    end
+endmodule
+"#;
+    let root_file: Utf8PathBuf = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join("openvaf_string_variable_default_test.va");
+    std::fs::write(&root_file, SRC)?;
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 2);
+        for (desc, g) in libs.iter().zip([1.0, 11.0]) {
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", 0.5);
+            sim.set_voltage("b", 0.0);
+            instance.eval(&model, &mut sim, EvalFlags::empty());
+            instance.load_dae(&model, &mut sim);
+            assert_approx_eq!(sim.read_residual("a").0, 0.5 * g);
+            assert_eq!(sim.read_jacobian("a", "a"), (g, 0.0), "compact = {compact}");
+        }
     }
     Ok(())
 }
@@ -1677,6 +1862,56 @@ fn test_laplace_null_zeros() -> Result<()> {
     Ok(())
 }
 
+fn string_param_range_test() -> Result<()> {
+    let src = r#"`include "disciplines.vams"
+module string_range(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter string one = "only" from '{ "only" };
+    parameter string from3 = "aa" from '{ "aa", "bb", "cc" };
+    parameter string excl2 = "zz" exclude '{ "aa", "bb" };
+    parameter string both = "aa" from '{ "aa", "bb", "cc" } exclude '{ "bb" };
+    analog I(p, n) <+ 1e-3 * V(p, n);
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let cases: [(&str, &'static std::ffi::CStr, bool); 13] = [
+        ("one", c"only", true),
+        ("one", c"other", false),
+        ("from3", c"aa", true),
+        ("from3", c"bb", true),
+        ("from3", c"cc", true),
+        ("from3", c"dd", false),
+        ("excl2", c"aa", false),
+        ("excl2", c"bb", false),
+        ("excl2", c"cc", true),
+        ("both", c"aa", true),
+        ("both", c"bb", false),
+        ("both", c"cc", true),
+        ("both", c"dd", false),
+    ];
+    for compact in [true, false] {
+        // A file of its own for each pass: a library loaded from the same path again is the
+        // one already loaded.
+        let root_file =
+            tmp_dir.join(format!("openvaf_string_param_range_compact_{compact}_test.va"));
+        std::fs::write(&root_file, src)?;
+        let desc = &compile_and_load_modules(&root_file, compact)[0];
+        for (name, val, allowed) in cases {
+            let model = desc.new_model();
+            model.set_str_param(desc.param_id(name), val);
+            let res = model.process_params();
+            assert_eq!(
+                res.is_ok(),
+                allowed,
+                "{name} = {val:?} (compact: {compact}) is {}: {res:?}",
+                if allowed { "allowed" } else { "not allowed" }
+            );
+        }
+    }
+    Ok(())
+}
+
 harness! {
     // TODO: run this in CI, somehow this test is flakey tough regarding the linker invocation (and really slow)
     Test::from_dir("integration", &integration_test, &ignore_dev_tests, &project_root().join("integration_tests")),
@@ -1704,12 +1939,22 @@ harness! {
         Test::new("nested_function", &test_nested_function),
         Test::new("case_default", &test_case_default),
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
+        Test::new("string_param_range", &string_param_range_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),
+        Test::new("ceil_hypot", &math::ceil_hypot),
+        Test::new("clog2", &math::clog2),
+        Test::new("expm1_ln1p", &math::expm1_ln1p),
+        Test::new("atan2_derivative", &math::atan2_derivative),
+        Test::new("real_modulus_derivative", &math::real_modulus_derivative),
+        Test::new("bitwise_negation", &math::bitwise_negation),
+        Test::new("shift_right_constant", &math::shift_right_constant),
+        Test::new("shift_out_of_range", &math::shift_out_of_range),
         Test::new("slew", &slew_test),
         Test::new("last_crossing", &last_crossing_test),
         Test::new("transition", &transition_test),
         Test::new("discontinuity", &discontinuity_test),
+        Test::new("idt_initial_condition", &idt_initial_condition_test),
         Test::new("display_formats", &display::formats),
         Test::new("natures", &natures::tables_test),
         Test::new("random", &random::generators),
@@ -1723,6 +1968,7 @@ harness! {
         Test::new("random_rdist_normal", &random::rdist_normal),
         Test::new("random_rdist_other", &random::rdist_other),
         Test::new("bus_port_dac", &bus_port_dac_test),
+        Test::new("string_variable_default", &string_variable_default_test),
         Test::new("hierarchy_bus_slices", &hierarchy_bus_slices_test),
         Test::new("hierarchy_variable_width_slices", &hierarchy_variable_width_slices_test),
         Test::new("laplace_null_zeros", &test_laplace_null_zeros),
@@ -1738,6 +1984,13 @@ harness! {
         Test::new("laplace_zp_origin_zero", &laplace::zp_origin_zero),
         Test::new("laplace_np", &laplace::np),
         Test::new("laplace_zd", &laplace::zd),
-        Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros)
+        Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros),
+        Test::new("laplace_zp_param_roots", &laplace::zp_param_roots),
+        Test::new("laplace_zp_param_origin", &laplace::zp_param_origin),
+        Test::new("laplace_nd_more_zeros", &laplace::nd_more_zeros),
+        Test::new("laplace_nd_more_zeros_2", &laplace::nd_more_zeros_2),
+        Test::new("laplace_zd_no_poles", &laplace::zd_no_poles),
+        Test::new("laplace_nd_zero_top", &laplace::nd_zero_top),
+        Test::new("laplace_nd_zero_top_den", &laplace::nd_zero_top_den)
     ]
 }

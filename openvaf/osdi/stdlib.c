@@ -816,39 +816,40 @@ const char FMT_CHARS[NUM_FMT] = {'a', 'f', 'p', 'n', 'u', 'm',
                                  ' ', 'k', 'M', 'G', 'T'};
 const double EXP[NUM_FMT] = {1e18, 1e15, 1e12, 1e9,  1e6,  1e3,
                              1,    1e-3, 1e-6, 1e-9, 1e-12};
+// Index into FMT_CHARS and EXP of the scale factor %r prints val with: the
+// largest one that leaves a magnitude of at least 1 (below 1000 unless val is
+// beyond T or a). Zero, inf and NaN are printed without a scale factor.
 int fmt_char_idx(double val) {
-  int exp = ((int)log(val)) / 3;
-  int pos = exp + NUM_FMT;
-
-  if (pos < 0) {
-    return 0;
+  double mag = fabs(val);
+  // !(mag > 0) is true for 0 and NaN, mag * 0 is NaN for inf
+  if (!(mag > 0.0) || mag * 0.0 != 0.0) {
+    return FMT_OFF;
   }
-  if (pos >= NUM_FMT) {
-    return NUM_FMT - 1;
+  for (int i = NUM_FMT - 1; i > 0; i--) {
+    if (mag * EXP[i] >= 1.0) {
+      return i;
+    }
   }
-  return pos;
+  return 0;
 }
 
-// The text of val for %b: its binary digits without leading zeros ("0" for 0,
-// 32 digits for a negative value). The caller frees it.
-char *fmt_binary(int val) {
-  // __builtin_clz(0) is undefined
-  int len = val == 0 ? 1 : 32 - __builtin_clz(val);
-  char *res = malloc(len + 1);
-  if (res == NULL) {
-    return NULL;
-  }
-  res[len] = '\0';
-  for (int i = 1; i < len + 1; i++) {
-    if (val & 1) {
-      res[len - i] = '1';
-    } else {
-      res[len - i] = '0';
-    }
-    val >>= 1;
-  }
+// Bits of the integer fmt_binary converts + 1 for the terminating NUL.
+// Keep in sync with FMT_BINARY_BUF_LEN in osdi/src/compilation_unit.rs.
+#define FMT_BINARY_BUF_LEN (sizeof(int) * __CHAR_BIT__ + 1)
 
-  return res;
+// Writes the text of val for %b into buf (FMT_BINARY_BUF_LEN bytes, provided
+// by the caller) and returns buf: the binary digits without leading zeros
+// ("0" for 0, all bits for a negative value).
+char *fmt_binary(int val, char *buf) {
+  unsigned int u = (unsigned int)val;
+  // __builtin_clz(0) is undefined
+  int len = u == 0 ? 1 : (int)(FMT_BINARY_BUF_LEN - 1) - __builtin_clz(u);
+  buf[len] = '\0';
+  for (int i = len - 1; i >= 0; i--) {
+    buf[i] = (u & 1) ? '1' : '0';
+    u >>= 1;
+  }
+  return buf;
 }
 
 // $discontinuity(degree): -1 inside a $limit function sets the limiting flag,
