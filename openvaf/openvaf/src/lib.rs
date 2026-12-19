@@ -65,7 +65,7 @@ pub struct Opts {
     pub dump_unopt_ir: bool,
     pub compact: bool,
     pub dump_hs: bool,
-    /// IEEE 1364-2005 random number generator (not used yet)
+    /// IEEE 1364-2005 random number generator
     pub ieee1364: bool,
 }
 // pub fn dump_json(opts: &Opts) -> Result<CompilationTermination> {

@@ -228,7 +228,37 @@ endmodule
     Ok(())
 }
 
+fn batch_modes() -> Result {
+    let sh = xshell::Shell::new()?;
+    let dir = sh.create_temp_dir()?;
+    let cache = dir.path();
+    let source = cache.join("mode.va");
+    std::fs::write(
+        &source,
+        r#"`include "disciplines.vams"
+module mode(a);
+    inout a;
+    electrical a;
+    analog I(a) <+ transition(V(a), 0, 1n, 1n);
+endmodule
+"#,
+    )?;
+    let binary = cargo_bin("openvaf-r");
+    let compile = |flags: &[&str]| {
+        xshell::cmd!(sh, "{binary} --batch --cache-dir {cache} {flags...} {source}").read()
+    };
+    let compact = compile(&[])?;
+    let full = compile(&["-s"])?;
+    let ieee = compile(&["-s", "--ieee1364"])?;
+    assert_ne!(compact, full);
+    assert_ne!(full, ieee);
+    assert_ne!(compact, ieee);
+    assert_eq!(full, compile(&["-s"])?);
+    Ok(())
+}
+
 harness! {
+    Test::new("cli::batch_modes", &batch_modes),
     Test::new("cli::link_diode", &link_diode),
     Test::new("cli::exit_status", &exit_status),
     Test::new("cli::define_macro", &define_macro),

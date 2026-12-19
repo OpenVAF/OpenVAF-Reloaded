@@ -38,10 +38,12 @@ fn hash(db: &CompilationDB, opts: &Opts) -> md5::Digest {
 
     // hash settings
     hash_builder.consume(cu.root_file().0.to_ne_bytes());
+    // These modes change the generated model even when the source tokens are identical.
+    hash_builder.consume([opts.compact as u8, opts.ieee1364 as u8]);
 
     hash_builder.consume(opts.defines.len().to_ne_bytes());
     for def in &opts.defines {
-        hash_builder.consume(def)
+        consume_str(&mut hash_builder, def);
     }
 
     hash_builder.consume(env!("CARGO_PKG_VERSION"));
