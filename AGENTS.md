@@ -102,8 +102,9 @@ cargo xtask verilogae publish --windows
 
 The compiler follows a multi-stage pipeline similar to rustc:
 
-1. **Lexing & Parsing** (`openvaf/lexer`, `openvaf/parser`)
+1. **Lexing & Parsing** (`openvaf/lexer`, `openvaf/parser`, `openvaf/tokens`)
    - Tokenizes Verilog-A source files
+   - `tokens`: Token and syntax kinds shared by the lexer and the parser
    - Builds concrete syntax trees using the `rowan` library
 
 2. **Preprocessing** (`openvaf/preprocessor`)
@@ -120,6 +121,7 @@ The compiler follows a multi-stage pipeline similar to rustc:
    - `mir_autodiff`: Automatic differentiation for Jacobian computation
    - `mir_opt`: MIR-level optimizations
    - `mir_reader`: Utilities for reading/debugging MIR
+   - `mir_interpret`: MIR interpreter (used by autodiff, sim_back and osdi tests)
 
 5. **Code Generation** (`openvaf/mir_llvm`, `openvaf/linker`)
    - `mir_llvm`: LLVM IR generation from MIR
@@ -142,12 +144,19 @@ Uses `salsa` for incremental compilation:
 - **Syntax** (`openvaf/syntax`): Rowan-based CST with source mapping
 - **Target** (`openvaf/target`): Platform-specific codegen configurations
 - **Sim Backend** (`openvaf/sim_back`): Simulation-specific transformations
+- **Driver** (`openvaf/openvaf`): Library that runs the whole compilation (`compile`, `expand`), selects the llvm-sys version by feature
+- **CLI** (`openvaf/openvaf-driver`): The `openvaf-r` binary (argument definitions in `cli_def.rs`, crash reports)
 - **Supporting Libraries** (`lib/`):
   - `arena`: Arena allocator for HIR/MIR nodes
   - `bforest`: B-tree forest data structure
   - `typed_indexmap`: Type-safe indexed collections
   - `stdx`: Standard library extensions
   - `paths`: Path handling utilities
+  - `bitset`: Dense, sparse and hybrid bit sets and bit matrices
+  - `workqueue`: De-duplicating work queue over dense indices
+  - `list_pool`: Small lists of entity references
+  - `base_n`: Converts unsigned integers to strings in a given base
+  - `mini_harness`: Test runner for the tests that run over a directory of test files
 
 ### Python/FFI Bindings
 
@@ -175,7 +184,13 @@ openvaf-r --dump-unopt-ir model.va
 
 # Dump optimized LLVM IR
 openvaf-r --dump-ir model.va
+
+# Print the hidden state of each compiled module (implies -s/--hidden-state)
+openvaf-r --dump-hs model.va
 ```
+
+### WebAssembly Target
+`openvaf-r --target wasm32-unknown-emscripten model.va -o model.osdi` builds an Emscripten side module (for Pyodide). This needs an LLVM built with the `WebAssembly` target (check with `llvm-config --targets-built`) and `wasm-ld`, taken from `OPENVAF_WASM_LD`, else `$EMSDK/upstream/bin/wasm-ld`, else the PATH. Without the WebAssembly target the `cli::link_diode_wasm` test fails; without `wasm-ld` it is skipped.
 
 ### Integration Tests
 Located in `integration_tests/` with real-world device models (BSIM, MEXTRAM, EKV, etc.). Some models have restrictive licenses and don't affect the OpenVAF binary license.
@@ -185,6 +200,11 @@ Test data snapshots are in `openvaf/test_data/` organized by category:
 - `mir/`: MIR snapshots
 - `osdi/`: OSDI descriptor snapshots
 - `ui/`, `syn_ui/`: User-facing diagnostic snapshots
+- `item_tree/`, `body/`: HIR item tree, def map and body dumps (`hir_def` tests)
+- `contributions/`: Branch contribution topology and MIR snapshots (`sim_back` topology tests)
+- `dae/`: DAE system and MIR snapshots (`sim_back` DAE tests)
+- `init/`: Instance setup and eval MIR snapshots (`sim_back` init tests)
+- `hidden_state/`: Models for the hidden state detection tests (`sim_back` context tests)
 
 ## OSDI 0.5 API
 
@@ -198,7 +218,9 @@ OpenVAF-reloaded generates models with the OSDI 0.5 API. Its interface includes:
 
 OSDI 0.5 also carries absdelay metadata, hidden-state support and an accept callback.
 Consumers must check the exported OSDI version and descriptor size; the current
-ABI is defined in `openvaf/osdi/header/osdi_0_5.h`.
+ABI is defined in `openvaf/osdi/header/osdi_0_5.h`. The nature/discipline API is not
+compatible with OSDI 0.4. New descriptor members are always appended after the existing
+ones; the README describes what an OSDI 0.3 simulator must change to load 0.5 models.
 
 Full Verilog-A operators such as `transition()` and untyped random generators
 require `-s` (`--hidden-state`) and a simulator that implements the corresponding
@@ -223,3 +245,9 @@ input through; see `Verilog-A.md` for the upstream feature and simulator require
 - Rust edition: 2021, minimum version varies by crate
 - Release builds use `lto = "off"` and `incremental = true` for faster iteration
 - Optimized profile (`opt`) available with full LTO for production builds
+
+## Conventions
+
+- **Test helpers**: Cargo builds every top-level `tests/*.rs` file as its own test crate, so helper modules go in a subdirectory (`tests/<name>/mod.rs`, like `tests/load/` and `tests/mock_sim/`).
+- **Before reporting tests as passing**: filtered runs are fine while iterating, but finish with the full `cargo test --release --features llvmXX`.
+- **VACASK**: never edit `external/vacask`, even when an OpenVAF change (e.g. to the OSDI header) makes it out of date. Only note what VACASK would need.
