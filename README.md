@@ -337,7 +337,7 @@ Kudos to Pascal Kuthe for the great work he did.
 
 The following people contributed after OpenVAF was forked. 
 
-Kreijstal ported OpenVAF to LLVM 18, added builds with the msys2 toolchain and on RISC-V (rv64), and updated the dependencies, which cleared the RUSTSEC security alerts. 
+Kreijstal ported OpenVAF to LLVM 18. 
 
 Adrien Luitot set up the first CI workflow and made OpenVAF compile on macOS on ARM64. 
 
