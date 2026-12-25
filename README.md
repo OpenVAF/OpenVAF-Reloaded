@@ -67,7 +67,7 @@ repos:
       - id: openvaf-check
 ```
 
-Set `rev` to a release tag that includes the hook. On the first run `openvaf-check` downloads the release archive for that tag from GitHub, checks it against the `SHA256SUMS` file of the release and caches it. This works on Linux x86_64 and on macOS, and needs `curl` and `tar`. On Linux the release needs the LLVM runtime library it was built with, for example the `libllvm18` package on Debian and Ubuntu.
+Set `rev` to a release tag that includes the hook. On the first run `openvaf-check` downloads the release archive for that tag from GitHub, checks it against the `SHA256SUMS` file of the release and caches it. This works on Linux x86_64 and on macOS on Apple silicon, and needs `curl` and `tar`. On Linux the release needs the LLVM runtime library it was built with, for example the `libllvm18` package on Debian and Ubuntu.
 
 On other platforms, or to check with your own build, use the `openvaf-check-system` hook. It runs the `openvaf-r` named in the `OPENVAF_R` environment variable, found in a cargo `target` directory or found on `PATH`. 
 

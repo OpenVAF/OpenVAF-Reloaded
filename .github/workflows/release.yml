@@ -128,8 +128,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: macos-15-intel
-            artifact: macos-x86_64
+          # No Intel macOS (macos-15-intel): Homebrew has no x86_64 bottles for LLVM any more,
+          # and building it from source exceeds the 6 h job limit.
           - image: macos-15
             artifact: macos-aarch64
     runs-on: ${{ matrix.image }}
@@ -143,12 +143,12 @@ jobs:
       - name: Install LLVM
         uses: tecolicom/actions-use-homebrew-tools@v1
         with:
-          tools: llvm
+          tools: llvm@21
           cache: yes
 
       - name: Configure LLVM
         run: |
-          LLVM_PREFIX="$(brew --prefix llvm)"
+          LLVM_PREFIX="$(brew --prefix llvm@21)"
           echo "LLVM_SYS_211_PREFIX=$LLVM_PREFIX" >> "$GITHUB_ENV"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
 
@@ -193,7 +193,9 @@ jobs:
           for obj in "dist/$PKG/lib/"*.dylib "dist/$PKG/bin/openvaf-r"; do
             [ -f "$obj" ] || continue
             codesign --force --sign - "$obj"
+            codesign --verify --strict "$obj"
           done
+          "dist/$PKG/bin/openvaf-r" --version
           otool -L "dist/$PKG/bin/openvaf-r"
           tar -C dist -czf "$PKG.tar.gz" "$PKG"
 

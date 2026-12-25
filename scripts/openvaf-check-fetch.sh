@@ -31,7 +31,6 @@ fi
 
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64) platform=linux-x86_64 ;;
-    Darwin-x86_64) platform=macos-x86_64 ;;
     Darwin-arm64 | Darwin-aarch64) platform=macos-aarch64 ;;
     *)
         echo "There is no prebuilt openvaf-r for $(uname -s) $(uname -m)." >&2
